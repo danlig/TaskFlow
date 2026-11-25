@@ -1,0 +1,214 @@
+import React, { useRef, useState } from 'react';
+import { Bell, Download, Monitor, Moon, RotateCcw, Sun, Upload, X } from 'lucide-react';
+import { exportDatabaseToJson, importDatabaseFromJson } from '../db/backup';
+import { updateSettings } from '../db/database';
+import { seedSampleData } from '../db/seed';
+import type { AppSettings } from '../types/todo';
+import { useToast } from '../context/ToastContext';
+
+interface SettingsModalProps {
+  isOpen: boolean;
+  settings: AppSettings | undefined;
+  onClose: () => void;
+}
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  isOpen,
+  settings,
+  onClose,
+}) => {
+  const { showToast } = useToast();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [importing, setImporting] = useState(false);
+
+  if (!isOpen) return null;
+
+  const currentTheme = settings?.theme ?? 'system';
+  const notificationsEnabled = Boolean(settings?.notificationsEnabled);
+
+  const handleToggleNotifications = async () => {
+    if (notificationsEnabled) {
+      await updateSettings({ notificationsEnabled: false });
+      showToast({ message: 'Notifiche promemoria disattivate' });
+      return;
+    }
+
+    if (typeof Notification === 'undefined') {
+      showToast({ message: 'Le notifiche browser non sono supportate in questo contesto' });
+      return;
+    }
+
+    let perm = Notification.permission;
+    if (perm === 'default') {
+      perm = await Notification.requestPermission();
+    }
+
+    if (perm === 'granted') {
+      await updateSettings({ notificationsEnabled: true });
+      showToast({ message: 'Notifiche locali attivate per le attività con orario' });
+    } else {
+      showToast({ message: 'Permesso notifiche negato dal browser' });
+    }
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const confirmed = window.confirm(
+      'Importando un backup sostituirai tutti i progetti, etichette e attività attualmente salvati in locale. Continuare?'
+    );
+    if (!confirmed) return;
+
+    setImporting(true);
+    try {
+      const summary = await importDatabaseFromJson(file);
+      showToast({
+        message: `Backup ripristinato (${summary.projects} progetti, ${summary.tasks} attività)`,
+      });
+      onClose();
+    } catch (err) {
+      showToast({
+        message: err instanceof Error ? err.message : 'Errore durante l’importazione',
+      });
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/45 p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl dark:bg-[#252525]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mb-4 flex items-center justify-between">
+          <h2 className="text-base font-bold">Impostazioni & Backup locale</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1 text-[#777777] hover:bg-[#F2F2F2] dark:hover:bg-[#333333]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="space-y-5 text-sm">
+          {/* Tema */}
+          <div>
+            <h3 className="mb-2 text-xs font-semibold tracking-wide text-[#666666] uppercase dark:text-[#AAAAAA]">
+              Aspetto
+            </h3>
+            <div className="grid grid-cols-3 gap-2">
+              {(
+                [
+                  { id: 'light', label: 'Chiaro', icon: Sun },
+                  { id: 'dark', label: 'Scuro', icon: Moon },
+                  { id: 'system', label: 'Sistema', icon: Monitor },
+                ] as const
+              ).map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => void updateSettings({ theme: id })}
+                  className={`flex items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-medium transition-colors ${
+                    currentTheme === id
+                      ? 'border-[#DC4C3E] bg-[#DC4C3E]/10 text-[#DC4C3E]'
+                      : 'border-[#E5E5E5] hover:bg-[#F7F7F7] dark:border-[#3A3A3A] dark:hover:bg-[#303030]'
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Notifiche */}
+          <div className="flex items-center justify-between rounded-xl border border-[#EEEEEE] p-3.5 dark:border-[#333333]">
+            <div className="flex items-start gap-3">
+              <Bell className="mt-0.5 h-4 w-4 text-[#DC4C3E]" />
+              <div>
+                <div className="text-xs font-semibold">Promemoria Web Notifications</div>
+                <div className="text-[11px] text-[#777777] dark:text-[#999999]">
+                  Invia una notifica locale quando scade un’attività con orario impostato.
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleToggleNotifications}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                notificationsEnabled
+                  ? 'bg-[#058527]/15 text-[#058527] dark:text-[#4BB543]'
+                  : 'bg-[#F3F3F3] text-[#444444] hover:bg-[#E7E7E7] dark:bg-[#333333] dark:text-[#CCCCCC]'
+              }`}
+            >
+              {notificationsEnabled ? 'Attive' : 'Attiva'}
+            </button>
+          </div>
+
+          {/* Backup JSON */}
+          <div>
+            <h3 className="mb-2 text-xs font-semibold tracking-wide text-[#666666] uppercase dark:text-[#AAAAAA]">
+              Backup e ripristino (IndexedDB → JSON)
+            </h3>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={async () => {
+                  await exportDatabaseToJson();
+                  showToast({ message: 'Backup JSON esportato' });
+                }}
+                className="flex items-center justify-center gap-2 rounded-xl border border-[#E0E0E0] px-3 py-2.5 text-xs font-semibold hover:bg-[#F5F5F5] dark:border-[#3A3A3A] dark:hover:bg-[#303030]"
+              >
+                <Download className="h-4 w-4 text-[#246FE0]" />
+                Esporta backup JSON
+              </button>
+
+              <button
+                type="button"
+                disabled={importing}
+                onClick={() => fileInputRef.current?.click()}
+                className="flex items-center justify-center gap-2 rounded-xl border border-[#E0E0E0] px-3 py-2.5 text-xs font-semibold hover:bg-[#F5F5F5] disabled:opacity-50 dark:border-[#3A3A3A] dark:hover:bg-[#303030]"
+              >
+                <Upload className="h-4 w-4 text-[#DC4C3E]" />
+                {importing ? 'Importazione...' : 'Importa da JSON'}
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={handleImportFile}
+                className="hidden"
+              />
+            </div>
+          </div>
+
+          {/* Ripristina esempi */}
+          <div className="flex items-center justify-between border-t border-[#EEEEEE] pt-3 text-xs dark:border-[#333333]">
+            <span className="text-[#777777] dark:text-[#999999]">
+              Tutti i dati restano salvati solo sul tuo dispositivo.
+            </span>
+            <button
+              type="button"
+              onClick={async () => {
+                await seedSampleData();
+                await updateSettings({ sampleDataDismissed: false });
+                showToast({ message: 'Dati di esempio ripristinati' });
+              }}
+              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#666666] hover:bg-[#F2F2F2] dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Ripristina esempi
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

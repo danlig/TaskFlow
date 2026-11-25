@@ -1,0 +1,507 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Calendar,
+  Clock,
+  Flag,
+  FolderKanban,
+  Repeat,
+  Sparkles,
+  Tag,
+  X,
+} from 'lucide-react';
+import {
+  INBOX_PROJECT_ID,
+  PRIORITY_CONFIG,
+  type Label,
+  type Priority,
+  type Project,
+  type RecurrenceRule,
+  type RecurrenceType,
+  type Section,
+  type Task,
+} from '../types/todo';
+import { addDaysISO, formatDueDateLabel, getTodayISO } from '../utils/dateUtils';
+import { parseTaskInput } from '../utils/nlpParser';
+import { formatRecurrenceItalian } from '../utils/recurrence';
+
+export interface TaskComposerValues {
+  title: string;
+  description: string;
+  projectId: string;
+  sectionId: string | null;
+  priority: Priority;
+  dueDate: string | null;
+  dueTime: string | null;
+  recurrence: RecurrenceRule | null;
+  labelIds: string[];
+}
+
+interface InlineTaskEditorProps {
+  projects: Project[];
+  sections: Section[];
+  labels: Label[];
+  initialTask?: Task;
+  defaultProjectId?: string;
+  defaultSectionId?: string | null;
+  defaultDueDate?: string | null;
+  enableNlp?: boolean;
+  submitLabel?: string;
+  autoFocus?: boolean;
+  onSubmit: (values: TaskComposerValues) => Promise<void> | void;
+  onCancel: () => void;
+}
+
+export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
+  projects,
+  sections,
+  labels,
+  initialTask,
+  defaultProjectId = INBOX_PROJECT_ID,
+  defaultSectionId = null,
+  defaultDueDate = null,
+  enableNlp = true,
+  submitLabel = 'Aggiungi attività',
+  autoFocus = true,
+  onSubmit,
+  onCancel,
+}) => {
+  const [rawTitle, setRawTitle] = useState(initialTask?.title ?? '');
+  const [description, setDescription] = useState(initialTask?.description ?? '');
+  const [manualProjectId, setManualProjectId] = useState<string | null>(
+    initialTask ? initialTask.projectId : null
+  );
+  const [sectionId, setSectionId] = useState<string | null>(
+    initialTask ? initialTask.sectionId : defaultSectionId
+  );
+  const [manualPriority, setManualPriority] = useState<Priority | null>(
+    initialTask ? initialTask.priority : null
+  );
+  const [manualDueDate, setManualDueDate] = useState<string | null | undefined>(
+    initialTask ? initialTask.dueDate : undefined
+  );
+  const [manualDueTime, setManualDueTime] = useState<string | null | undefined>(
+    initialTask ? initialTask.dueTime : undefined
+  );
+  const [manualRecurrence, setManualRecurrence] = useState<RecurrenceRule | null | undefined>(
+    initialTask ? initialTask.recurrence : undefined
+  );
+  const [manualLabelIds, setManualLabelIds] = useState<string[]>(initialTask?.labelIds ?? []);
+
+  const [openMenu, setOpenMenu] = useState<'date' | 'priority' | 'project' | 'labels' | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const titleInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (autoFocus) {
+      titleInputRef.current?.focus();
+    }
+  }, [autoFocus]);
+
+  const parsed = useMemo(() => {
+    if (!enableNlp || initialTask) {
+      return {
+        cleanTitle: rawTitle.trim(),
+        dueDate: null,
+        dueTime: null,
+        recurrence: null,
+        priority: null,
+        projectId: null,
+        labelIds: [],
+        tokens: [],
+      };
+    }
+    return parseTaskInput(rawTitle, projects, labels);
+  }, [enableNlp, initialTask, rawTitle, projects, labels]);
+
+  const effectiveProjectId = manualProjectId ?? parsed.projectId ?? defaultProjectId;
+  const effectivePriority: Priority = manualPriority ?? parsed.priority ?? 4;
+  const effectiveDueDate =
+    manualDueDate !== undefined ? manualDueDate : parsed.dueDate ?? defaultDueDate;
+  const effectiveDueTime = manualDueTime !== undefined ? manualDueTime : parsed.dueTime;
+  const effectiveRecurrence =
+    manualRecurrence !== undefined ? manualRecurrence : parsed.recurrence;
+  const effectiveLabelIds = useMemo(() => {
+    const set = new Set([...manualLabelIds, ...parsed.labelIds]);
+    return [...set];
+  }, [manualLabelIds, parsed.labelIds]);
+
+  const projectSections = useMemo(
+    () =>
+      sections
+        .filter((s) => s.projectId === effectiveProjectId)
+        .sort((a, b) => a.order - b.order),
+    [sections, effectiveProjectId]
+  );
+
+  // Reset sectionId if project changed and section doesn't belong to it
+  useEffect(() => {
+    if (sectionId && !projectSections.some((s) => s.id === sectionId)) {
+      setSectionId(null);
+    }
+  }, [effectiveProjectId, projectSections, sectionId]);
+
+  const currentProject = projects.find((p) => p.id === effectiveProjectId);
+  const todayISO = getTodayISO();
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const finalTitle = (enableNlp && !initialTask ? parsed.cleanTitle : rawTitle.trim()) || rawTitle.trim();
+    if (!finalTitle || saving) return;
+
+    setSaving(true);
+    try {
+      await onSubmit({
+        title: finalTitle,
+        description: description.trim(),
+        projectId: effectiveProjectId,
+        sectionId,
+        priority: effectivePriority,
+        dueDate: effectiveDueDate,
+        dueTime: effectiveDueTime,
+        recurrence: effectiveRecurrence,
+        labelIds: effectiveLabelIds,
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const dateBadge = formatDueDateLabel(effectiveDueDate, effectiveDueTime);
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="rounded-xl border border-[#DDDDDD] bg-white p-3 shadow-sm dark:border-[#3A3A3A] dark:bg-[#252525]"
+    >
+      <input
+        ref={titleInputRef}
+        type="text"
+        value={rawTitle}
+        onChange={(e) => setRawTitle(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.stopPropagation();
+            onCancel();
+          }
+        }}
+        placeholder="Nome attività (es. Riunione domani alle 10 p1 #Lavoro)"
+        className="w-full bg-transparent text-[14px] font-medium text-[#202020] placeholder-[#999999] outline-none dark:text-[#EDEDED] dark:placeholder-[#777777]"
+      />
+
+      <textarea
+        value={description}
+        onChange={(e) => setDescription(e.target.value)}
+        placeholder="Descrizione"
+        rows={2}
+        className="mt-1.5 w-full resize-none bg-transparent text-[13px] text-[#555555] placeholder-[#AAAAAA] outline-none dark:text-[#BBBBBB] dark:placeholder-[#666666]"
+      />
+
+      {/* Anteprima NLP live */}
+      {enableNlp && !initialTask && parsed.tokens.length > 0 && (
+        <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-md bg-[#FCFAF8] px-2 py-1.5 text-[11px] text-[#666666] dark:bg-[#1E1E1E] dark:text-[#AAAAAA]">
+          <Sparkles className="h-3 w-3 text-[#DC4C3E]" />
+          <span>Riconosciuto:</span>
+          {parsed.tokens.map((tok, i) => (
+            <span
+              key={`${tok.kind}-${i}`}
+              className="rounded bg-[#DC4C3E]/10 px-1.5 py-0.5 font-medium text-[#DC4C3E] dark:bg-[#DE4C4A]/20 dark:text-[#FF8A80]"
+            >
+              {tok.display}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Barra bottoni proprietà */}
+      <div className="relative mt-2 flex flex-wrap items-center gap-1.5">
+        {/* Data + Ora + Ricorrenza */}
+        <button
+          type="button"
+          onClick={() => setOpenMenu(openMenu === 'date' ? null : 'date')}
+          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+            effectiveDueDate
+              ? 'border-[#058527]/30 bg-[#058527]/10 text-[#058527] dark:border-[#4BB543]/30 dark:text-[#4BB543]'
+              : 'border-[#E0E0E0] text-[#555555] hover:bg-[#F5F5F5] dark:border-[#3A3A3A] dark:text-[#BBBBBB] dark:hover:bg-[#303030]'
+          }`}
+        >
+          <Calendar className="h-3.5 w-3.5" />
+          <span>{effectiveDueDate ? dateBadge.text : 'Scadenza'}</span>
+          {effectiveRecurrence && (
+            <span title={formatRecurrenceItalian(effectiveRecurrence)}>
+              <Repeat className="h-3 w-3" />
+            </span>
+          )}
+          {effectiveDueDate && (
+            <span
+              role="button"
+              tabIndex={0}
+              onClick={(e) => {
+                e.stopPropagation();
+                setManualDueDate(null);
+                setManualDueTime(null);
+                setManualRecurrence(null);
+              }}
+              className="ml-0.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10"
+            >
+              <X className="h-3 w-3" />
+            </span>
+          )}
+        </button>
+
+        {/* Priorità */}
+        <button
+          type="button"
+          onClick={() => setOpenMenu(openMenu === 'priority' ? null : 'priority')}
+          className="inline-flex items-center gap-1.5 rounded-md border border-[#E0E0E0] px-2.5 py-1 text-xs font-medium text-[#555555] transition-colors hover:bg-[#F5F5F5] dark:border-[#3A3A3A] dark:text-[#BBBBBB] dark:hover:bg-[#303030]"
+          style={
+            effectivePriority < 4
+              ? {
+                  color: PRIORITY_CONFIG[effectivePriority].color,
+                  borderColor: `${PRIORITY_CONFIG[effectivePriority].color}55`,
+                  backgroundColor: PRIORITY_CONFIG[effectivePriority].bgTint,
+                }
+              : undefined
+          }
+        >
+          <Flag className="h-3.5 w-3.5" />
+          <span>{PRIORITY_CONFIG[effectivePriority].shortLabel}</span>
+        </button>
+
+        {/* Etichette */}
+        <button
+          type="button"
+          onClick={() => setOpenMenu(openMenu === 'labels' ? null : 'labels')}
+          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+            effectiveLabelIds.length > 0
+              ? 'border-[#246FE0]/40 bg-[#246FE0]/10 text-[#246FE0] dark:text-[#68A2FF]'
+              : 'border-[#E0E0E0] text-[#555555] hover:bg-[#F5F5F5] dark:border-[#3A3A3A] dark:text-[#BBBBBB] dark:hover:bg-[#303030]'
+          }`}
+        >
+          <Tag className="h-3.5 w-3.5" />
+          <span>
+            {effectiveLabelIds.length > 0
+              ? `${effectiveLabelIds.length} etichette`
+              : 'Etichette'}
+          </span>
+        </button>
+
+        {/* Popover Data / Ora / Ricorrenza */}
+        {openMenu === 'date' && (
+          <div className="absolute top-9 left-0 z-30 w-72 rounded-xl border border-[#E5E5E5] bg-white p-3 shadow-xl dark:border-[#3A3A3A] dark:bg-[#2A2A2A]">
+            <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setManualDueDate(todayISO)}
+                className="rounded-md bg-[#F5F5F5] px-2.5 py-1.5 text-left font-medium hover:bg-[#EAEAEA] dark:bg-[#333333] dark:hover:bg-[#3D3D3D]"
+              >
+                Oggi
+              </button>
+              <button
+                type="button"
+                onClick={() => setManualDueDate(addDaysISO(todayISO, 1))}
+                className="rounded-md bg-[#F5F5F5] px-2.5 py-1.5 text-left font-medium hover:bg-[#EAEAEA] dark:bg-[#333333] dark:hover:bg-[#3D3D3D]"
+              >
+                Domani
+              </button>
+              <button
+                type="button"
+                onClick={() => setManualDueDate(addDaysISO(todayISO, 7))}
+                className="rounded-md bg-[#F5F5F5] px-2.5 py-1.5 text-left font-medium hover:bg-[#EAEAEA] dark:bg-[#333333] dark:hover:bg-[#3D3D3D]"
+              >
+                Tra 7 giorni
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setManualDueDate(null);
+                  setManualDueTime(null);
+                  setManualRecurrence(null);
+                }}
+                className="rounded-md bg-[#F5F5F5] px-2.5 py-1.5 text-left text-[#666666] hover:bg-[#EAEAEA] dark:bg-[#333333] dark:text-[#AAAAAA] dark:hover:bg-[#3D3D3D]"
+              >
+                Nessuna data
+              </button>
+            </div>
+
+            <div className="space-y-2 border-t border-[#EEEEEE] pt-2 text-xs dark:border-[#3A3A3A]">
+              <label className="flex items-center justify-between gap-2">
+                <span className="text-[#666666] dark:text-[#AAAAAA]">Data:</span>
+                <input
+                  type="date"
+                  value={effectiveDueDate ?? ''}
+                  onChange={(e) => setManualDueDate(e.target.value || null)}
+                  className="rounded border border-[#DDDDDD] bg-transparent px-2 py-1 text-xs outline-none dark:border-[#444444]"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 text-[#666666] dark:text-[#AAAAAA]">
+                  <Clock className="h-3.5 w-3.5" /> Ora:
+                </span>
+                <input
+                  type="time"
+                  value={effectiveDueTime ?? ''}
+                  onChange={(e) => {
+                    const val = e.target.value || null;
+                    setManualDueTime(val);
+                    if (val && !effectiveDueDate) setManualDueDate(todayISO);
+                  }}
+                  className="rounded border border-[#DDDDDD] bg-transparent px-2 py-1 text-xs outline-none dark:border-[#444444]"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 text-[#666666] dark:text-[#AAAAAA]">
+                  <Repeat className="h-3.5 w-3.5" /> Ripeti:
+                </span>
+                <select
+                  value={effectiveRecurrence?.type ?? ''}
+                  onChange={(e) => {
+                    const v = e.target.value as RecurrenceType | '';
+                    if (!v) {
+                      setManualRecurrence(null);
+                    } else {
+                      setManualRecurrence({ type: v, interval: 1 });
+                      if (!effectiveDueDate) setManualDueDate(todayISO);
+                    }
+                  }}
+                  className="rounded border border-[#DDDDDD] bg-white px-2 py-1 text-xs outline-none dark:border-[#444444] dark:bg-[#2A2A2A]"
+                >
+                  <option value="">Mai</option>
+                  <option value="daily">Ogni giorno</option>
+                  <option value="weekly">Ogni settimana</option>
+                  <option value="monthly">Ogni mese</option>
+                  <option value="yearly">Ogni anno</option>
+                </select>
+              </label>
+            </div>
+            <div className="mt-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setOpenMenu(null)}
+                className="rounded bg-[#DC4C3E] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#C53727]"
+              >
+                Fatto
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Popover Priorità */}
+        {openMenu === 'priority' && (
+          <div className="absolute top-9 left-20 z-30 w-44 rounded-xl border border-[#E5E5E5] bg-white p-1.5 shadow-xl dark:border-[#3A3A3A] dark:bg-[#2A2A2A]">
+            {([1, 2, 3, 4] as Priority[]).map((p) => (
+              <button
+                key={p}
+                type="button"
+                onClick={() => {
+                  setManualPriority(p);
+                  setOpenMenu(null);
+                }}
+                className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs hover:bg-[#F5F5F5] dark:hover:bg-[#333333] ${
+                  effectivePriority === p ? 'font-semibold bg-[#F5F5F5] dark:bg-[#333333]' : ''
+                }`}
+              >
+                <Flag className="h-3.5 w-3.5" style={{ color: PRIORITY_CONFIG[p].color }} />
+                <span>{PRIORITY_CONFIG[p].label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Popover Etichette */}
+        {openMenu === 'labels' && (
+          <div className="absolute top-9 left-36 z-30 max-h-56 w-52 overflow-y-auto rounded-xl border border-[#E5E5E5] bg-white p-1.5 shadow-xl dark:border-[#3A3A3A] dark:bg-[#2A2A2A]">
+            {labels.length === 0 ? (
+              <div className="px-2 py-2 text-xs text-[#888888]">
+                Nessuna etichetta creata.
+              </div>
+            ) : (
+              labels.map((lbl) => {
+                const selected = effectiveLabelIds.includes(lbl.id);
+                return (
+                  <button
+                    key={lbl.id}
+                    type="button"
+                    onClick={() => {
+                      setManualLabelIds((prev) =>
+                        prev.includes(lbl.id)
+                          ? prev.filter((id) => id !== lbl.id)
+                          : [...prev, lbl.id]
+                      );
+                    }}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs hover:bg-[#F5F5F5] dark:hover:bg-[#333333] ${
+                      selected ? 'font-semibold bg-[#F5F5F5] dark:bg-[#333333]' : ''
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <Tag className="h-3.5 w-3.5" style={{ color: lbl.color }} />
+                      {lbl.name}
+                    </span>
+                    {selected && <span className="text-[#DC4C3E]">✓</span>}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Footer: Progetto/Sezione + Annulla/Salva */}
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#EEEEEE] pt-2.5 dark:border-[#333333]">
+        <div className="flex items-center gap-1.5">
+          <div className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[#555555] hover:bg-[#F5F5F5] dark:text-[#BBBBBB] dark:hover:bg-[#303030]">
+            <FolderKanban
+              className="h-3.5 w-3.5"
+              style={{ color: currentProject?.color ?? '#246FE0' }}
+            />
+            <select
+              value={effectiveProjectId}
+              onChange={(e) => setManualProjectId(e.target.value)}
+              className="bg-transparent text-xs font-medium outline-none dark:bg-[#252525]"
+              aria-label="Seleziona progetto"
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {projectSections.length > 0 && (
+            <select
+              value={sectionId ?? ''}
+              onChange={(e) => setSectionId(e.target.value || null)}
+              className="rounded-md bg-transparent px-2 py-1 text-xs text-[#666666] outline-none hover:bg-[#F5F5F5] dark:bg-[#252525] dark:text-[#AAAAAA] dark:hover:bg-[#303030]"
+              aria-label="Seleziona sezione"
+            >
+              <option value="">Senza sezione</option>
+              {projectSections.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            className="rounded-md bg-[#F3F3F3] px-3 py-1.5 text-xs font-semibold text-[#444444] hover:bg-[#E7E7E7] dark:bg-[#333333] dark:text-[#CCCCCC] dark:hover:bg-[#3E3E3E]"
+          >
+            Annulla
+          </button>
+          <button
+            type="submit"
+            disabled={!rawTitle.trim() || saving}
+            className="rounded-md bg-[#DC4C3E] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#C53727] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {submitLabel}
+          </button>
+        </div>
+      </div>
+    </form>
+  );
+};

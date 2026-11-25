@@ -1,0 +1,114 @@
+export type Priority = 1 | 2 | 3 | 4;
+
+export type RecurrenceType = 'daily' | 'weekly' | 'monthly' | 'yearly';
+
+export interface RecurrenceRule {
+  type: RecurrenceType;
+  interval: number;
+  daysOfWeek?: number[]; // 0 = Domenica, 1 = Lunedì ... 6 = Sabato
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  color: string;
+  isFavorite: boolean;
+  isInbox: boolean;
+  viewMode: 'list' | 'board';
+  order: number;
+  createdAt: number;
+  isSample?: boolean;
+}
+
+export interface Section {
+  id: string;
+  projectId: string;
+  name: string;
+  order: number;
+  collapsed: boolean;
+  createdAt: number;
+  isSample?: boolean;
+}
+
+export interface Task {
+  id: string;
+  title: string;
+  description: string;
+  projectId: string;
+  sectionId: string | null;
+  parentId: string | null;
+  priority: Priority;
+  dueDate: string | null; // YYYY-MM-DD
+  dueTime: string | null; // HH:mm
+  recurrence: RecurrenceRule | null;
+  labelIds: string[];
+  isCompleted: boolean;
+  completedAt: number | null;
+  order: number;
+  notifiedAt: number | null;
+  createdAt: number;
+  isSample?: boolean;
+}
+
+export interface Label {
+  id: string;
+  name: string;
+  color: string;
+  isFavorite: boolean;
+  order: number;
+  isSample?: boolean;
+}
+
+export interface SavedFilter {
+  id: string;
+  name: string;
+  query: string;
+  color: string;
+  isFavorite: boolean;
+  order: number;
+  isSample?: boolean;
+}
+
+export interface AppSettings {
+  id: 'default';
+  theme: 'light' | 'dark' | 'system';
+  notificationsEnabled: boolean;
+  sampleDataDismissed: boolean;
+}
+
+export type ViewSelection =
+  | { type: 'inbox' }
+  | { type: 'today' }
+  | { type: 'upcoming' }
+  | { type: 'filters-labels' }
+  | { type: 'completed' }
+  | { type: 'project'; projectId: string }
+  | { type: 'filter'; filterId: string }
+  | { type: 'label'; labelId: string };
+
+export const INBOX_PROJECT_ID = 'inbox';
+
+export const TODOIST_COLORS: ReadonlyArray<{ name: string; hex: string }> = [
+  { name: 'Rosso corallo', hex: '#DC4C3E' },
+  { name: 'Lampone', hex: '#B8255F' },
+  { name: 'Arancione', hex: '#FF9933' },
+  { name: 'Giallo ocra', hex: '#FAD000' },
+  { name: 'Verde oliva', hex: '#AFB83B' },
+  { name: 'Verde menta', hex: '#299438' },
+  { name: 'Turchese', hex: '#158FAD' },
+  { name: 'Blu cielo', hex: '#14AAF5' },
+  { name: 'Blu cobalto', hex: '#4073FF' },
+  { name: 'Viola', hex: '#884DFF' },
+  { name: 'Lavanda', hex: '#AF38EB' },
+  { name: 'Grigio antracite', hex: '#808080' },
+];
+
+export const PRIORITY_CONFIG: Record<
+  Priority,
+  { label: string; shortLabel: string; color: string; bgTint: string }
+> = {
+  1: { label: 'Priorità 1', shortLabel: 'P1', color: '#D1453B', bgTint: 'rgba(209, 69, 59, 0.12)' },
+  2: { label: 'Priorità 2', shortLabel: 'P2', color: '#EB8909', bgTint: 'rgba(235, 137, 9, 0.12)' },
+  3: { label: 'Priorità 3', shortLabel: 'P3', color: '#246FE0', bgTint: 'rgba(36, 111, 224, 0.12)' },
+  4: { label: 'Priorità 4', shortLabel: 'P4', color: '#808080', bgTint: 'rgba(128, 128, 128, 0.12)' },
+};

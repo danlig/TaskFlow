@@ -1,0 +1,53 @@
+import { useEffect } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { db } from '../db/database';
+import { toISODate } from '../utils/dateUtils';
+
+export function useTaskNotifications() {
+  const settings = useLiveQuery(() => db.settings.get('default'), []);
+  const enabled = Boolean(settings?.notificationsEnabled);
+
+  useEffect(() => {
+    if (!enabled) return;
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+
+    const checkDueTasks = async () => {
+      const now = new Date();
+      const today = toISODate(now);
+      const currentHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(
+        now.getMinutes()
+      ).padStart(2, '0')}`;
+
+      const candidates = await db.tasks
+        .filter(
+          (t) =>
+            !t.isCompleted &&
+            t.dueDate !== null &&
+            t.dueTime !== null &&
+            t.notifiedAt === null &&
+            (t.dueDate < today || (t.dueDate === today && t.dueTime <= currentHHMM))
+        )
+        .toArray();
+
+      for (const task of candidates) {
+        try {
+          new Notification('Promemoria attività · TaskFlow', {
+            body: `${task.title}${task.dueTime ? ` (${task.dueTime})` : ''}`,
+            icon: '/pwa-192x192.png',
+            tag: `taskflow-${task.id}`,
+          });
+          await db.tasks.update(task.id, { notifiedAt: Date.now() });
+        } catch {
+          // Ignore notification errors in restricted contexts
+        }
+      }
+    };
+
+    void checkDueTasks();
+    const timer = window.setInterval(() => {
+      void checkDueTasks();
+    }, 30_000);
+
+    return () => window.clearInterval(timer);
+  }, [enabled]);
+}

@@ -1,0 +1,718 @@
+import React, { useMemo, useState } from 'react';
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  closestCorners,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core';
+import {
+  SortableContext,
+  arrayMove,
+  useSortable,
+  verticalListSortingStrategy,
+} from '@dnd-kit/sortable';
+import { CSS } from '@dnd-kit/utilities';
+import {
+  Calendar,
+  ChevronDown,
+  ChevronRight,
+  Columns3,
+  Hash,
+  List,
+  ListTree,
+  Plus,
+  Repeat,
+  Star,
+  Tag,
+  Trash2,
+} from 'lucide-react';
+import {
+  createSection,
+  deleteSectionCascade,
+  reorderTasks,
+  updateProject,
+  updateSection,
+} from '../db/database';
+import { PRIORITY_CONFIG, type Label, type Project, type Section, type Task } from '../types/todo';
+import { formatDueDateLabel } from '../utils/dateUtils';
+import { InlineTaskEditor, type TaskComposerValues } from './InlineTaskEditor';
+import { TaskCheckbox } from './TaskCheckbox';
+import { TaskItem } from './TaskItem';
+
+interface ProjectViewProps {
+  project: Project;
+  tasks: Task[];
+  projects: Project[];
+  sections: Section[];
+  labels: Label[];
+  subtaskStatsByParent: Map<string, { total: number; completed: number }>;
+  onCreateTask: (values: TaskComposerValues) => Promise<void>;
+  onUpdateTask: (id: string, values: TaskComposerValues) => Promise<void>;
+  onToggleComplete: (task: Task) => void;
+  onOpenDetail: (task: Task) => void;
+  onDeleteTask: (task: Task) => void;
+}
+
+function getColumnId(sectionId: string | null): string {
+  return sectionId === null ? 'col:none' : `col:${sectionId}`;
+}
+
+function parseColumnId(colId: string): string | null | undefined {
+  if (colId === 'col:none') return null;
+  if (colId.startsWith('col:')) return colId.slice(4);
+  return undefined;
+}
+
+// Sortable list item wrapper
+const SortableListTask: React.FC<{
+  task: Task;
+  labels: Label[];
+  subtaskStats?: { total: number; completed: number };
+  onToggleComplete: (task: Task) => void;
+  onOpenDetail: (task: Task) => void;
+  onEditInline: (task: Task) => void;
+  onDelete: (task: Task) => void;
+}> = ({
+  task,
+  labels,
+  subtaskStats,
+  onToggleComplete,
+  onOpenDetail,
+  onEditInline,
+  onDelete,
+}) => {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: task.id,
+  });
+
+  const style: React.CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging ? 0.4 : 1,
+  };
+
+  return (
+    <div ref={setNodeRef} style={style}>
+      <TaskItem
+        task={task}
+        labels={labels}
+        subtaskStats={subtaskStats}
+        draggableHandleProps={{ ...attributes, ...listeners }}
+        onToggleComplete={onToggleComplete}
+        onOpenDetail={onOpenDetail}
+        onEditInline={onEditInline}
+        onDelete={onDelete}
+      />
+    </div>
+  );
+};
+
+// Kanban card component
+const KanbanCard: React.FC<{
+  task: Task;
+  labels: Label[];
+  subtaskStats?: { total: number; completed: number };
+  onToggleComplete: (task: Task) => void;
+  onOpenDetail: (task: Task) => void;
+  isOverlay?: boolean;
+}> = ({ task, labels, subtaskStats, onToggleComplete, onOpenDetail, isOverlay }) => {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: task.id,
+  });
+
+  const style: React.CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    opacity: isDragging && !isOverlay ? 0.35 : 1,
+  };
+
+  const dateInfo = formatDueDateLabel(task.dueDate, task.dueTime);
+  const taskLabels = labels.filter((l) => task.labelIds.includes(l.id));
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      {...attributes}
+      {...listeners}
+      onClick={() => onOpenDetail(task)}
+      className={`cursor-grab rounded-xl border border-[#E6E6E6] bg-white p-3 shadow-xs transition-shadow hover:shadow-md active:cursor-grabbing dark:border-[#353535] dark:bg-[#262626] ${
+        isOverlay ? 'rotate-1 shadow-xl ring-2 ring-[#DC4C3E]/40' : ''
+      }`}
+    >
+      <div className="flex items-start gap-2.5">
+        <div className="mt-0.5">
+          <TaskCheckbox
+            priority={task.priority}
+            checked={task.isCompleted}
+            size="sm"
+            onToggle={() => onToggleComplete(task)}
+          />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-medium leading-snug text-[#202020] break-words dark:text-[#EDEDED]">
+            {task.title}
+          </div>
+          {task.description && (
+            <p className="mt-1 line-clamp-2 text-xs text-[#777777] dark:text-[#999999]">
+              {task.description}
+            </p>
+          )}
+        </div>
+      </div>
+
+      {(task.dueDate ||
+        task.priority < 4 ||
+        (subtaskStats && subtaskStats.total > 0) ||
+        taskLabels.length > 0) && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+          {task.dueDate && (
+            <span
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium ${
+                dateInfo.tone === 'overdue'
+                  ? 'bg-red-50 text-[#D1453B] dark:bg-red-950/30'
+                  : dateInfo.tone === 'today'
+                  ? 'bg-green-50 text-[#058527] dark:bg-green-950/30 dark:text-[#4BB543]'
+                  : 'bg-[#F5F5F5] text-[#666666] dark:bg-[#333333] dark:text-[#AAAAAA]'
+              }`}
+            >
+              <Calendar className="h-3 w-3" />
+              {dateInfo.text}
+              {task.recurrence && <Repeat className="h-2.5 w-2.5" />}
+            </span>
+          )}
+
+          {task.priority < 4 && (
+            <span
+              className="rounded px-1.5 py-0.5 font-semibold"
+              style={{
+                color: PRIORITY_CONFIG[task.priority].color,
+                backgroundColor: PRIORITY_CONFIG[task.priority].bgTint,
+              }}
+            >
+              {PRIORITY_CONFIG[task.priority].shortLabel}
+            </span>
+          )}
+
+          {subtaskStats && subtaskStats.total > 0 && (
+            <span className="inline-flex items-center gap-1 text-[#777777]">
+              <ListTree className="h-3 w-3" />
+              {subtaskStats.completed}/{subtaskStats.total}
+            </span>
+          )}
+
+          {taskLabels.map((lbl) => (
+            <span
+              key={lbl.id}
+              className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5"
+              style={{ color: lbl.color, backgroundColor: `${lbl.color}18` }}
+            >
+              <Tag className="h-2.5 w-2.5" />
+              {lbl.name}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+// Droppable container for section / column
+const DroppableSectionBox: React.FC<{
+  id: string;
+  children: React.ReactNode;
+  className?: string;
+}> = ({ id, children, className }) => {
+  const { setNodeRef, isOver } = useDroppable({ id });
+  return (
+    <div
+      ref={setNodeRef}
+      className={`${className ?? ''} ${isOver ? 'ring-2 ring-[#DC4C3E]/30 rounded-xl' : ''}`}
+    >
+      {children}
+    </div>
+  );
+};
+
+export const ProjectView: React.FC<ProjectViewProps> = ({
+  project,
+  tasks,
+  projects,
+  sections,
+  labels,
+  subtaskStatsByParent,
+  onCreateTask,
+  onUpdateTask,
+  onToggleComplete,
+  onOpenDetail,
+  onDeleteTask,
+}) => {
+  const [addingSection, setAddingSection] = useState(false);
+  const [newSectionName, setNewSectionName] = useState('');
+  const [addingInSection, setAddingInSection] = useState<string | null | undefined>(undefined);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [activeDragId, setActiveDragId] = useState<string | null>(null);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: 6 },
+    })
+  );
+
+  const projectSections = useMemo(
+    () =>
+      sections
+        .filter((s) => s.projectId === project.id)
+        .sort((a, b) => a.order - b.order),
+    [sections, project.id]
+  );
+
+  const projectTasks = useMemo(
+    () =>
+      tasks
+        .filter((t) => !t.isCompleted && t.parentId === null && t.projectId === project.id)
+        .sort((a, b) => a.order - b.order),
+    [tasks, project.id]
+  );
+
+  const tasksBySection = useMemo(() => {
+    const map = new Map<string | null, Task[]>();
+    map.set(null, []);
+    for (const s of projectSections) map.set(s.id, []);
+
+    for (const t of projectTasks) {
+      const key = t.sectionId && map.has(t.sectionId) ? t.sectionId : null;
+      map.get(key)!.push(t);
+    }
+    return map;
+  }, [projectTasks, projectSections]);
+
+  const activeDragTask = activeDragId
+    ? projectTasks.find((t) => t.id === activeDragId) ?? null
+    : null;
+
+  const handleDragStart = (event: DragStartEvent) => {
+    setActiveDragId(String(event.active.id));
+  };
+
+  const handleDragEnd = async (event: DragEndEvent) => {
+    setActiveDragId(null);
+    const { active, over } = event;
+    if (!over) return;
+
+    const activeId = String(active.id);
+    const overId = String(over.id);
+    if (activeId === overId) return;
+
+    const activeTask = projectTasks.find((t) => t.id === activeId);
+    if (!activeTask) return;
+
+    const sourceSecId =
+      activeTask.sectionId && tasksBySection.has(activeTask.sectionId)
+        ? activeTask.sectionId
+        : null;
+
+    let targetSecId: string | null | undefined = parseColumnId(overId);
+    let overTask: Task | undefined;
+
+    if (targetSecId === undefined) {
+      overTask = projectTasks.find((t) => t.id === overId);
+      if (!overTask) return;
+      targetSecId =
+        overTask.sectionId && tasksBySection.has(overTask.sectionId)
+          ? overTask.sectionId
+          : null;
+    }
+
+    if (sourceSecId === targetSecId) {
+      const list = [...(tasksBySection.get(sourceSecId) ?? [])];
+      const oldIdx = list.findIndex((t) => t.id === activeId);
+      const newIdx = overTask ? list.findIndex((t) => t.id === overId) : list.length - 1;
+      if (oldIdx === -1 || newIdx === -1 || oldIdx === newIdx) return;
+
+      const reordered = arrayMove(list, oldIdx, newIdx);
+      await reorderTasks(
+        reordered.map((t, index) => ({ id: t.id, order: index, sectionId: sourceSecId }))
+      );
+    } else {
+      const sourceList = (tasksBySection.get(sourceSecId) ?? []).filter((t) => t.id !== activeId);
+      const targetList = [...(tasksBySection.get(targetSecId) ?? [])];
+      const insertIdx = overTask
+        ? Math.max(
+            0,
+            targetList.findIndex((t) => t.id === overId)
+          )
+        : targetList.length;
+
+      targetList.splice(insertIdx, 0, { ...activeTask, sectionId: targetSecId });
+
+      const updates = [
+        ...sourceList.map((t, idx) => ({ id: t.id, order: idx, sectionId: sourceSecId })),
+        ...targetList.map((t, idx) => ({ id: t.id, order: idx, sectionId: targetSecId })),
+      ];
+      await reorderTasks(updates);
+    }
+  };
+
+  const handleAddSection = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newSectionName.trim()) return;
+    await createSection(project.id, newSectionName.trim());
+    setNewSectionName('');
+    setAddingSection(false);
+  };
+
+  const columns: Array<{ id: string | null; title: string; section?: Section }> = [
+    { id: null, title: projectSections.length > 0 ? 'Senza sezione' : 'Attività' },
+    ...projectSections.map((s) => ({ id: s.id, title: s.name, section: s })),
+  ];
+
+  return (
+    <div className="flex h-full flex-col">
+      {/* Header progetto */}
+      <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-3 px-4 pt-6 pb-4 sm:px-8">
+        <div className="flex items-center gap-2.5">
+          <Hash className="h-6 w-6" style={{ color: project.color }} />
+          <h1 className="text-2xl font-bold tracking-tight">{project.name}</h1>
+          <button
+            type="button"
+            onClick={() => updateProject(project.id, { isFavorite: !project.isFavorite })}
+            className="rounded-lg p-1.5 text-[#888888] hover:bg-[#F2F2F2] dark:hover:bg-[#2C2C2C]"
+            title={project.isFavorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
+          >
+            <Star
+              className={`h-4 w-4 ${
+                project.isFavorite ? 'fill-[#EB8909] text-[#EB8909]' : ''
+              }`}
+            />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <div className="inline-flex rounded-lg border border-[#E5E5E5] bg-[#FCFAF8] p-0.5 text-xs dark:border-[#333333] dark:bg-[#262626]">
+            <button
+              type="button"
+              onClick={() => updateProject(project.id, { viewMode: 'list' })}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                project.viewMode === 'list'
+                  ? 'bg-white text-[#202020] shadow-xs dark:bg-[#1E1E1E] dark:text-white'
+                  : 'text-[#666666] dark:text-[#AAAAAA]'
+              }`}
+            >
+              <List className="h-3.5 w-3.5" />
+              Lista
+            </button>
+            <button
+              type="button"
+              onClick={() => updateProject(project.id, { viewMode: 'board' })}
+              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                project.viewMode === 'board'
+                  ? 'bg-white text-[#202020] shadow-xs dark:bg-[#1E1E1E] dark:text-white'
+                  : 'text-[#666666] dark:text-[#AAAAAA]'
+              }`}
+            >
+              <Columns3 className="h-3.5 w-3.5" />
+              Bacheca
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Contenuto Lista o Bacheca Kanban */}
+      <DndContext
+        sensors={sensors}
+        collisionDetection={closestCorners}
+        onDragStart={handleDragStart}
+        onDragEnd={handleDragEnd}
+      >
+        {project.viewMode === 'list' ? (
+          <div className="mx-auto w-full max-w-3xl flex-1 space-y-6 overflow-y-auto px-4 pb-10 sm:px-8">
+            {columns.map((col) => {
+              const colTasks = tasksBySection.get(col.id) ?? [];
+              const isCollapsed = col.section?.collapsed ?? false;
+
+              return (
+                <DroppableSectionBox key={getColumnId(col.id)} id={getColumnId(col.id)}>
+                  {col.section && (
+                    <div className="group mb-1 flex items-center justify-between border-b border-[#EEEEEE] pb-1.5 dark:border-[#2F2F2F]">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateSection(col.section!.id, { collapsed: !isCollapsed })
+                        }
+                        className="flex items-center gap-1.5 text-sm font-bold"
+                      >
+                        {isCollapsed ? (
+                          <ChevronRight className="h-4 w-4 text-[#777777]" />
+                        ) : (
+                          <ChevronDown className="h-4 w-4 text-[#777777]" />
+                        )}
+                        <span>{col.title}</span>
+                        <span className="text-xs font-normal text-[#888888]">
+                          ({colTasks.length})
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => deleteSectionCascade(col.section!.id)}
+                        className="rounded p-1 text-[#999999] opacity-0 hover:text-[#D1453B] group-hover:opacity-100"
+                        title="Elimina sezione e relative attività"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+
+                  {!isCollapsed && (
+                    <SortableContext
+                      items={colTasks.map((t) => t.id)}
+                      strategy={verticalListSortingStrategy}
+                    >
+                      <div className="min-h-[8px]">
+                        {colTasks.map((task) =>
+                          editingTaskId === task.id ? (
+                            <div key={task.id} className="my-2">
+                              <InlineTaskEditor
+                                projects={projects}
+                                sections={sections}
+                                labels={labels}
+                                initialTask={task}
+                                submitLabel="Salva"
+                                onSubmit={async (values) => {
+                                  await onUpdateTask(task.id, values);
+                                  setEditingTaskId(null);
+                                }}
+                                onCancel={() => setEditingTaskId(null)}
+                              />
+                            </div>
+                          ) : (
+                            <SortableListTask
+                              key={task.id}
+                              task={task}
+                              labels={labels}
+                              subtaskStats={subtaskStatsByParent.get(task.id)}
+                              onToggleComplete={onToggleComplete}
+                              onOpenDetail={onOpenDetail}
+                              onEditInline={(t) => setEditingTaskId(t.id)}
+                              onDelete={onDeleteTask}
+                            />
+                          )
+                        )}
+                      </div>
+
+                      {addingInSection === col.id ? (
+                        <div className="mt-2">
+                          <InlineTaskEditor
+                            projects={projects}
+                            sections={sections}
+                            labels={labels}
+                            defaultProjectId={project.id}
+                            defaultSectionId={col.id}
+                            onSubmit={async (values) => {
+                              await onCreateTask(values);
+                              setAddingInSection(undefined);
+                            }}
+                            onCancel={() => setAddingInSection(undefined)}
+                          />
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setAddingInSection(col.id)}
+                          className="group mt-1.5 flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-[#777777] hover:text-[#DC4C3E] dark:text-[#999999]"
+                        >
+                          <Plus className="h-4 w-4 text-[#DC4C3E]" />
+                          <span>Aggiungi attività</span>
+                        </button>
+                      )}
+                    </SortableContext>
+                  )}
+                </DroppableSectionBox>
+              );
+            })}
+
+            {/* Aggiungi sezione in modalità Lista */}
+            <div className="pt-2">
+              {addingSection ? (
+                <form onSubmit={handleAddSection} className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    autoFocus
+                    value={newSectionName}
+                    onChange={(e) => setNewSectionName(e.target.value)}
+                    placeholder="Nome sezione..."
+                    className="flex-1 rounded-lg border border-[#DDDDDD] bg-transparent px-3 py-1.5 text-sm outline-none focus:border-[#DC4C3E] dark:border-[#3A3A3A]"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-lg bg-[#DC4C3E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#C53727]"
+                  >
+                    Aggiungi sezione
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAddingSection(false)}
+                    className="rounded-lg px-2.5 py-1.5 text-xs text-[#666666] hover:bg-[#F0F0F0] dark:hover:bg-[#303030]"
+                  >
+                    Annulla
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setAddingSection(true)}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-transparent py-2 text-xs font-semibold text-[#888888] transition-colors hover:border-[#DC4C3E]/40 hover:text-[#DC4C3E]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Aggiungi sezione
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          /* Modalità Bacheca Kanban */
+          <div className="flex flex-1 items-start gap-4 overflow-x-auto px-4 pb-8 sm:px-8">
+            {columns.map((col) => {
+              const colTasks = tasksBySection.get(col.id) ?? [];
+              return (
+                <DroppableSectionBox
+                  key={getColumnId(col.id)}
+                  id={getColumnId(col.id)}
+                  className="flex max-h-full w-[300px] shrink-0 flex-col rounded-2xl bg-[#F8F6F4] p-3 dark:bg-[#222222]"
+                >
+                  <div className="mb-2.5 flex items-center justify-between px-1">
+                    <div className="flex items-center gap-2">
+                      <h2 className="text-sm font-bold">{col.title}</h2>
+                      <span className="rounded-full bg-black/5 px-2 py-0.5 text-[11px] font-medium text-[#666666] dark:bg-white/10 dark:text-[#AAAAAA]">
+                        {colTasks.length}
+                      </span>
+                    </div>
+                    {col.section && (
+                      <button
+                        type="button"
+                        onClick={() => deleteSectionCascade(col.section!.id)}
+                        className="rounded p-1 text-[#999999] hover:text-[#D1453B]"
+                        title="Elimina sezione"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <SortableContext
+                    items={colTasks.map((t) => t.id)}
+                    strategy={verticalListSortingStrategy}
+                  >
+                    <div className="min-h-[48px] space-y-2.5 overflow-y-auto pr-0.5">
+                      {colTasks.map((task) => (
+                        <KanbanCard
+                          key={task.id}
+                          task={task}
+                          labels={labels}
+                          subtaskStats={subtaskStatsByParent.get(task.id)}
+                          onToggleComplete={onToggleComplete}
+                          onOpenDetail={onOpenDetail}
+                        />
+                      ))}
+                    </div>
+                  </SortableContext>
+
+                  <div className="mt-2.5">
+                    {addingInSection === col.id ? (
+                      <InlineTaskEditor
+                        projects={projects}
+                        sections={sections}
+                        labels={labels}
+                        defaultProjectId={project.id}
+                        defaultSectionId={col.id}
+                        submitLabel="Aggiungi"
+                        onSubmit={async (values) => {
+                          await onCreateTask(values);
+                          setAddingInSection(undefined);
+                        }}
+                        onCancel={() => setAddingInSection(undefined)}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setAddingInSection(col.id)}
+                        className="flex w-full items-center gap-1.5 rounded-xl px-2 py-2 text-xs font-medium text-[#666666] hover:bg-black/5 hover:text-[#DC4C3E] dark:text-[#AAAAAA] dark:hover:bg-white/5"
+                      >
+                        <Plus className="h-4 w-4 text-[#DC4C3E]" />
+                        Aggiungi attività
+                      </button>
+                    )}
+                  </div>
+                </DroppableSectionBox>
+              );
+            })}
+
+            {/* Colonna Nuova Sezione */}
+            <div className="w-[280px] shrink-0">
+              {addingSection ? (
+                <form
+                  onSubmit={handleAddSection}
+                  className="rounded-2xl border border-[#E5E5E5] bg-white p-3 dark:border-[#3A3A3A] dark:bg-[#252525]"
+                >
+                  <input
+                    type="text"
+                    autoFocus
+                    value={newSectionName}
+                    onChange={(e) => setNewSectionName(e.target.value)}
+                    placeholder="Nome della sezione"
+                    className="w-full rounded-lg border border-[#DDDDDD] bg-transparent px-2.5 py-1.5 text-sm outline-none focus:border-[#DC4C3E] dark:border-[#3A3A3A]"
+                  />
+                  <div className="mt-2 flex gap-2">
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-[#DC4C3E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#C53727]"
+                    >
+                      Aggiungi sezione
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAddingSection(false)}
+                      className="rounded-lg px-2.5 py-1.5 text-xs text-[#666666]"
+                    >
+                      Annulla
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setAddingSection(true)}
+                  className="flex w-full items-center gap-2 rounded-2xl border border-dashed border-[#DDDDDD] px-4 py-3 text-xs font-semibold text-[#666666] hover:border-[#DC4C3E] hover:text-[#DC4C3E] dark:border-[#3A3A3A] dark:text-[#AAAAAA]"
+                >
+                  <Plus className="h-4 w-4" />
+                  Aggiungi sezione
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        <DragOverlay>
+          {activeDragTask ? (
+            <div className="w-[280px]">
+              <KanbanCard
+                task={activeDragTask}
+                labels={labels}
+                subtaskStats={subtaskStatsByParent.get(activeDragTask.id)}
+                onToggleComplete={() => {}}
+                onOpenDetail={() => {}}
+                isOverlay
+              />
+            </div>
+          ) : null}
+        </DragOverlay>
+      </DndContext>
+    </div>
+  );
+};

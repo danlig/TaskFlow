@@ -1,0 +1,472 @@
+import React from 'react';
+import {
+  Calendar,
+  CalendarDays,
+  CheckCircle2,
+  Download,
+  Filter,
+  Hash,
+  Inbox,
+  Moon,
+  MoreHorizontal,
+  PanelLeftClose,
+  Plus,
+  PlusCircle,
+  Search,
+  Settings,
+  Sparkles,
+  Star,
+  Sun,
+  Tag,
+  Trash2,
+} from 'lucide-react';
+import type { AppSettings, Label, Project, SavedFilter, ViewSelection } from '../types/todo';
+
+interface SidebarProps {
+  isOpen: boolean;
+  onCloseMobile: () => void;
+  onToggleCollapse: () => void;
+  activeView: ViewSelection;
+  onSelectView: (view: ViewSelection) => void;
+  onOpenQuickAdd: () => void;
+  onOpenSearch: () => void;
+  onOpenSettings: () => void;
+  onCreateProject: () => void;
+  onEditProject: (project: Project) => void;
+  onDeleteProject: (project: Project) => void;
+  onToggleFavoriteProject: (project: Project) => void;
+  projects: Project[];
+  labels: Label[];
+  filters: SavedFilter[];
+  counts: {
+    inbox: number;
+    today: number;
+    upcoming: number;
+    byProject: Record<string, number>;
+  };
+  hasSampleData: boolean;
+  onClearSampleData: () => void;
+  canInstallPwa: boolean;
+  onInstallPwa: () => void;
+  theme: AppSettings['theme'];
+  onCycleTheme: () => void;
+}
+
+export const Sidebar: React.FC<SidebarProps> = ({
+  isOpen,
+  onCloseMobile,
+  onToggleCollapse,
+  activeView,
+  onSelectView,
+  onOpenQuickAdd,
+  onOpenSearch,
+  onOpenSettings,
+  onCreateProject,
+  onEditProject,
+  onDeleteProject,
+  onToggleFavoriteProject,
+  projects,
+  labels,
+  filters,
+  counts,
+  hasSampleData,
+  onClearSampleData,
+  canInstallPwa,
+  onInstallPwa,
+  theme,
+  onCycleTheme,
+}) => {
+  const [menuProjectId, setMenuProjectId] = React.useState<string | null>(null);
+
+  const todayDayNum = new Date().getDate();
+  const userProjects = projects
+    .filter((p) => !p.isInbox)
+    .sort((a, b) => a.order - b.order);
+
+  const favoriteProjects = userProjects.filter((p) => p.isFavorite);
+  const favoriteLabels = labels.filter((l) => l.isFavorite);
+  const favoriteFilters = filters.filter((f) => f.isFavorite);
+  const hasFavorites =
+    favoriteProjects.length > 0 || favoriteLabels.length > 0 || favoriteFilters.length > 0;
+
+  const isNavActive = (v: ViewSelection) => {
+    if (v.type !== activeView.type) return false;
+    if (v.type === 'project' && activeView.type === 'project') return v.projectId === activeView.projectId;
+    if (v.type === 'label' && activeView.type === 'label') return v.labelId === activeView.labelId;
+    if (v.type === 'filter' && activeView.type === 'filter') return v.filterId === activeView.filterId;
+    return true;
+  };
+
+  const selectAndClose = (v: ViewSelection) => {
+    onSelectView(v);
+    if (window.innerWidth < 768) {
+      onCloseMobile();
+    }
+  };
+
+  const navBtnClass = (active: boolean) =>
+    `group flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[14px] transition-colors ${
+      active
+        ? 'bg-[#FFEFE5] font-semibold text-[#DC4C3E] dark:bg-[#3B2624] dark:text-[#FF7A6E]'
+        : 'text-[#202020] hover:bg-[#F2EFEA] dark:text-[#EDEDED] dark:hover:bg-[#303030]'
+    }`;
+
+  return (
+    <>
+      {isOpen && (
+        <div
+          className="fixed inset-0 z-20 bg-black/30 md:hidden"
+          onClick={onCloseMobile}
+        />
+      )}
+
+      <aside
+        className={`fixed inset-y-0 left-0 z-30 flex w-[280px] shrink-0 flex-col border-r border-[#EEEEEE] bg-[#FCFAF8] transition-transform duration-200 md:static dark:border-[#2F2F2F] dark:bg-[#262626] ${
+          isOpen ? 'translate-x-0' : '-translate-x-full md:hidden'
+        }`}
+      >
+        {/* Header utente / brand */}
+        <div className="flex items-center justify-between px-3 pt-3 pb-2">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#DC4C3E] text-xs font-bold text-white shadow-xs">
+              T
+            </div>
+            <div className="leading-tight">
+              <div className="text-sm font-semibold text-[#202020] dark:text-[#EDEDED]">
+                TaskFlow
+              </div>
+              <div className="text-[11px] text-[#777777] dark:text-[#999999]">
+                Locale · Offline
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={onCycleTheme}
+              title={`Tema: ${theme === 'system' ? 'Sistema' : theme === 'dark' ? 'Scuro' : 'Chiaro'}`}
+              className="rounded-lg p-1.5 text-[#666666] hover:bg-[#EFECE7] dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
+            >
+              {theme === 'dark' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              title="Impostazioni e Backup"
+              className="rounded-lg p-1.5 text-[#666666] hover:bg-[#EFECE7] dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
+            >
+              <Settings className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              title="Nascondi barra laterale"
+              className="rounded-lg p-1.5 text-[#666666] hover:bg-[#EFECE7] dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
+            >
+              <PanelLeftClose className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Aggiungi & Cerca */}
+        <div className="space-y-1 px-2.5 py-1.5">
+          <button
+            type="button"
+            onClick={onOpenQuickAdd}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[14px] font-semibold text-[#DC4C3E] transition-colors hover:bg-[#F5EBE8] dark:text-[#FF7A6E] dark:hover:bg-[#382725]"
+          >
+            <PlusCircle className="h-[18px] w-[18px]" />
+            <span>Aggiungi attività</span>
+            <kbd className="ml-auto rounded bg-black/5 px-1.5 py-0.5 text-[10px] font-medium text-[#777777] dark:bg-white/10 dark:text-[#AAAAAA]">
+              Q
+            </kbd>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenSearch}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[14px] text-[#444444] transition-colors hover:bg-[#F2EFEA] dark:text-[#CCCCCC] dark:hover:bg-[#303030]"
+          >
+            <Search className="h-[18px] w-[18px] text-[#666666] dark:text-[#999999]" />
+            <span>Cerca</span>
+            <kbd className="ml-auto rounded bg-black/5 px-1.5 py-0.5 text-[10px] font-medium text-[#777777] dark:bg-white/10 dark:text-[#AAAAAA]">
+              Ctrl K
+            </kbd>
+          </button>
+        </div>
+
+        {/* Viste principali + Preferiti + Progetti */}
+        <nav className="flex-1 space-y-5 overflow-y-auto px-2.5 py-2">
+          <div className="space-y-0.5">
+            <button
+              type="button"
+              onClick={() => selectAndClose({ type: 'inbox' })}
+              className={navBtnClass(isNavActive({ type: 'inbox' }))}
+            >
+              <span className="flex items-center gap-2.5">
+                <Inbox className="h-[18px] w-[18px] text-[#246FE0]" />
+                <span>Inbox</span>
+              </span>
+              {counts.inbox > 0 && (
+                <span className="text-xs text-[#777777] dark:text-[#999999]">
+                  {counts.inbox}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => selectAndClose({ type: 'today' })}
+              className={navBtnClass(isNavActive({ type: 'today' }))}
+            >
+              <span className="flex items-center gap-2.5">
+                <span className="relative flex h-[18px] w-[18px] items-center justify-center text-[#058527] dark:text-[#4BB543]">
+                  <Calendar className="h-[18px] w-[18px]" />
+                  <span className="absolute pt-1 text-[8px] font-bold">{todayDayNum}</span>
+                </span>
+                <span>Oggi</span>
+              </span>
+              {counts.today > 0 && (
+                <span className="text-xs font-medium text-[#058527] dark:text-[#4BB543]">
+                  {counts.today}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => selectAndClose({ type: 'upcoming' })}
+              className={navBtnClass(isNavActive({ type: 'upcoming' }))}
+            >
+              <span className="flex items-center gap-2.5">
+                <CalendarDays className="h-[18px] w-[18px] text-[#692EC2] dark:text-[#A875FF]" />
+                <span>Prossimi</span>
+              </span>
+              {counts.upcoming > 0 && (
+                <span className="text-xs text-[#777777] dark:text-[#999999]">
+                  {counts.upcoming}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => selectAndClose({ type: 'filters-labels' })}
+              className={navBtnClass(isNavActive({ type: 'filters-labels' }))}
+            >
+              <span className="flex items-center gap-2.5">
+                <Filter className="h-[18px] w-[18px] text-[#C77100]" />
+                <span>Filtri ed etichette</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => selectAndClose({ type: 'completed' })}
+              className={navBtnClass(isNavActive({ type: 'completed' }))}
+            >
+              <span className="flex items-center gap-2.5">
+                <CheckCircle2 className="h-[18px] w-[18px] text-[#666666] dark:text-[#999999]" />
+                <span>Completati</span>
+              </span>
+            </button>
+          </div>
+
+          {/* Preferiti */}
+          {hasFavorites && (
+            <div>
+              <div className="mb-1 px-2.5 text-xs font-semibold text-[#666666] dark:text-[#999999]">
+                Preferiti
+              </div>
+              <div className="space-y-0.5">
+                {favoriteProjects.map((proj) => (
+                  <button
+                    key={`fav-p-${proj.id}`}
+                    type="button"
+                    onClick={() => selectAndClose({ type: 'project', projectId: proj.id })}
+                    className={navBtnClass(isNavActive({ type: 'project', projectId: proj.id }))}
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <Hash className="h-4 w-4 shrink-0" style={{ color: proj.color }} />
+                      <span className="truncate">{proj.name}</span>
+                    </span>
+                    {(counts.byProject[proj.id] ?? 0) > 0 && (
+                      <span className="text-xs text-[#777777]">{counts.byProject[proj.id]}</span>
+                    )}
+                  </button>
+                ))}
+                {favoriteFilters.map((flt) => (
+                  <button
+                    key={`fav-f-${flt.id}`}
+                    type="button"
+                    onClick={() => selectAndClose({ type: 'filter', filterId: flt.id })}
+                    className={navBtnClass(isNavActive({ type: 'filter', filterId: flt.id }))}
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <Filter className="h-4 w-4 shrink-0" style={{ color: flt.color }} />
+                      <span className="truncate">{flt.name}</span>
+                    </span>
+                  </button>
+                ))}
+                {favoriteLabels.map((lbl) => (
+                  <button
+                    key={`fav-l-${lbl.id}`}
+                    type="button"
+                    onClick={() => selectAndClose({ type: 'label', labelId: lbl.id })}
+                    className={navBtnClass(isNavActive({ type: 'label', labelId: lbl.id }))}
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <Tag className="h-4 w-4 shrink-0" style={{ color: lbl.color }} />
+                      <span className="truncate">{lbl.name}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* I miei progetti */}
+          <div>
+            <div className="mb-1 flex items-center justify-between px-2.5">
+              <span className="text-xs font-semibold text-[#666666] dark:text-[#999999]">
+                I miei progetti
+              </span>
+              <button
+                type="button"
+                onClick={onCreateProject}
+                title="Nuovo progetto"
+                className="rounded p-1 text-[#666666] hover:bg-[#EAE6E0] hover:text-[#202020] dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-0.5">
+              {userProjects.length === 0 ? (
+                <button
+                  type="button"
+                  onClick={onCreateProject}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs text-[#777777] hover:bg-[#F2EFEA] dark:text-[#999999] dark:hover:bg-[#303030]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Crea il tuo primo progetto
+                </button>
+              ) : (
+                userProjects.map((proj) => {
+                  const active = isNavActive({ type: 'project', projectId: proj.id });
+                  return (
+                    <div key={proj.id} className="relative">
+                      <button
+                        type="button"
+                        onClick={() => selectAndClose({ type: 'project', projectId: proj.id })}
+                        className={navBtnClass(active)}
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <Hash className="h-4 w-4 shrink-0" style={{ color: proj.color }} />
+                          <span className="truncate">{proj.name}</span>
+                        </span>
+                        <span className="flex items-center gap-1">
+                          {(counts.byProject[proj.id] ?? 0) > 0 && (
+                            <span className="text-xs text-[#777777] group-hover:hidden">
+                              {counts.byProject[proj.id]}
+                            </span>
+                          )}
+                          <span
+                            role="button"
+                            tabIndex={0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setMenuProjectId(menuProjectId === proj.id ? null : proj.id);
+                            }}
+                            className="hidden rounded p-0.5 text-[#777777] hover:bg-black/10 group-hover:inline-flex dark:hover:bg-white/10"
+                          >
+                            <MoreHorizontal className="h-4 w-4" />
+                          </span>
+                        </span>
+                      </button>
+
+                      {menuProjectId === proj.id && (
+                        <div
+                          className="absolute top-9 right-2 z-30 w-44 rounded-xl border border-[#E5E5E5] bg-white p-1.5 text-xs shadow-xl dark:border-[#3A3A3A] dark:bg-[#2A2A2A]"
+                          onMouseLeave={() => setMenuProjectId(null)}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuProjectId(null);
+                              onToggleFavoriteProject(proj);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-[#F5F5F5] dark:hover:bg-[#333333]"
+                          >
+                            <Star className="h-3.5 w-3.5 text-[#EB8909]" />
+                            {proj.isFavorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuProjectId(null);
+                              onEditProject(proj);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-[#F5F5F5] dark:hover:bg-[#333333]"
+                          >
+                            <Settings className="h-3.5 w-3.5" />
+                            Modifica progetto
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuProjectId(null);
+                              onDeleteProject(proj);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[#D1453B] hover:bg-red-50 dark:hover:bg-red-950/30"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            Elimina progetto
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </nav>
+
+        {/* Footer: Dati di esempio + Installa PWA */}
+        <div className="space-y-2 border-t border-[#EEEEEE] p-2.5 dark:border-[#2F2F2F]">
+          {hasSampleData && (
+            <div className="rounded-xl bg-[#FFF6F4] p-2.5 text-xs dark:bg-[#332422]">
+              <div className="flex items-center gap-1.5 font-semibold text-[#DC4C3E] dark:text-[#FF8A80]">
+                <Sparkles className="h-3.5 w-3.5" />
+                Dati di esempio attivi
+              </div>
+              <p className="mt-0.5 text-[11px] text-[#666666] dark:text-[#BBBBBB]">
+                Puoi rimuoverli tutti in un clic quando vuoi.
+              </p>
+              <button
+                type="button"
+                onClick={onClearSampleData}
+                className="mt-2 w-full rounded-lg bg-[#DC4C3E] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#C53727]"
+              >
+                Rimuovi dati di esempio
+              </button>
+            </div>
+          )}
+
+          {canInstallPwa && (
+            <button
+              type="button"
+              onClick={onInstallPwa}
+              className="flex w-full items-center justify-center gap-2 rounded-lg border border-[#DC4C3E]/30 bg-white px-3 py-2 text-xs font-semibold text-[#DC4C3E] hover:bg-[#FFF5F4] dark:bg-[#1E1E1E] dark:text-[#FF7A6E]"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Installa app sul dispositivo
+            </button>
+          )}
+        </div>
+      </aside>
+    </>
+  );
+};
