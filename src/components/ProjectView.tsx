@@ -2,7 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   DndContext,
   DragOverlay,
-  PointerSensor,
+  MouseSensor,
+  TouchSensor,
   closestCorners,
   useDroppable,
   useSensor,
@@ -259,8 +260,11 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
 
   const sensors = useSensors(
-    useSensor(PointerSensor, {
+    useSensor(MouseSensor, {
       activationConstraint: { distance: 6 },
+    }),
+    useSensor(TouchSensor, {
+      activationConstraint: { delay: 250, tolerance: 8 },
     })
   );
 
@@ -375,14 +379,14 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   return (
     <div className="flex h-full flex-col">
       {/* Header progetto */}
-      <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-3 px-4 pt-6 pb-4 sm:px-8">
+      <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-3 px-4 pt-3 pb-3 sm:px-8 sm:pt-6 sm:pb-4">
         <div className="flex items-center gap-2.5">
-          <Hash className="h-6 w-6" style={{ color: project.color }} />
-          <h1 className="text-2xl font-bold tracking-tight">{project.name}</h1>
+          <Hash className="hidden h-6 w-6 md:block" style={{ color: project.color }} />
+          <h1 className="hidden text-2xl font-bold tracking-tight md:block">{project.name}</h1>
           <button
             type="button"
             onClick={() => updateProject(project.id, { isFavorite: !project.isFavorite })}
-            className="rounded-lg p-1.5 text-[#888888] hover:bg-[#F2F2F2] dark:hover:bg-[#2C2C2C]"
+            className="inline-flex items-center gap-1.5 rounded-lg p-2 text-xs font-medium text-[#666666] hover:bg-[#F2F2F2] md:p-1.5 dark:text-[#AAAAAA] dark:hover:bg-[#2C2C2C]"
             title={project.isFavorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
           >
             <Star
@@ -390,6 +394,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                 project.isFavorite ? 'fill-[#EB8909] text-[#EB8909]' : ''
               }`}
             />
+            <span className="md:hidden">
+              {project.isFavorite ? 'Nei preferiti' : 'Preferito'}
+            </span>
           </button>
         </div>
 
@@ -461,7 +468,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                       <button
                         type="button"
                         onClick={() => deleteSectionCascade(col.section!.id)}
-                        className="rounded p-1 text-[#999999] opacity-0 hover:text-[#D1453B] group-hover:opacity-100"
+                        className="rounded p-1.5 text-[#999999] opacity-100 hover:text-[#D1453B] md:p-1 md:opacity-0 md:group-hover:opacity-100"
                         title="Elimina sezione e relative attività"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
@@ -577,14 +584,14 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           </div>
         ) : (
           /* Modalità Bacheca Kanban */
-          <div className="flex flex-1 items-start gap-4 overflow-x-auto px-4 pb-8 sm:px-8">
+          <div className="flex flex-1 snap-x snap-mandatory scroll-pl-4 items-start gap-4 overflow-x-auto px-4 pb-8 sm:snap-none sm:px-8">
             {columns.map((col) => {
               const colTasks = tasksBySection.get(col.id) ?? [];
               return (
                 <DroppableSectionBox
                   key={getColumnId(col.id)}
                   id={getColumnId(col.id)}
-                  className="flex max-h-full w-[300px] shrink-0 flex-col rounded-2xl bg-[#F8F6F4] p-3 dark:bg-[#222222]"
+                  className="flex max-h-full w-[85vw] max-w-[320px] shrink-0 snap-center flex-col rounded-2xl bg-[#F8F6F4] p-3 sm:w-[300px] sm:snap-none dark:bg-[#222222]"
                 >
                   <div className="mb-2.5 flex items-center justify-between px-1">
                     <div className="flex items-center gap-2">

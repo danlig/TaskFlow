@@ -72,8 +72,8 @@ export const FiltersLabelsView: React.FC<FiltersLabelsViewProps> = ({
       evaluateFilterQuery(flt.query, t, projectsById, labelsById)
     );
     return (
-      <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-8">
-        <div className="mb-5 flex items-center justify-between">
+      <div className="mx-auto w-full max-w-3xl px-4 pt-3 pb-6 sm:px-8 sm:py-6">
+        <div className="mb-5 hidden items-center justify-between md:flex">
           <div>
             <div className="flex items-center gap-2">
               <Filter className="h-5 w-5" style={{ color: flt.color }} />
@@ -91,6 +91,9 @@ export const FiltersLabelsView: React.FC<FiltersLabelsViewProps> = ({
             Tutti i filtri
           </button>
         </div>
+        <p className="mb-4 text-xs text-[#777777] md:hidden">
+          Query: <code className="rounded bg-black/5 px-1.5 py-0.5 dark:bg-white/10">{flt.query}</code>
+        </p>
 
         {matching.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[#E5E5E5] py-12 text-center text-sm text-[#888888] dark:border-[#333333]">
@@ -129,8 +132,8 @@ export const FiltersLabelsView: React.FC<FiltersLabelsViewProps> = ({
     }
     const matching = activeTasks.filter((t) => t.labelIds.includes(lbl.id));
     return (
-      <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-8">
-        <div className="mb-5 flex items-center justify-between">
+      <div className="mx-auto w-full max-w-3xl px-4 pt-3 pb-6 sm:px-8 sm:py-6">
+        <div className="mb-5 hidden items-center justify-between md:flex">
           <div className="flex items-center gap-2">
             <Tag className="h-5 w-5" style={{ color: lbl.color }} />
             <h1 className="text-2xl font-bold">@{lbl.name}</h1>
@@ -171,8 +174,8 @@ export const FiltersLabelsView: React.FC<FiltersLabelsViewProps> = ({
 
   // Overview: CRUD Filtri ed Etichette
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-8 px-4 py-6 sm:px-8">
-      <h1 className="text-2xl font-bold tracking-tight">Filtri ed etichette</h1>
+    <div className="mx-auto w-full max-w-3xl space-y-8 px-4 pt-3 pb-6 sm:px-8 sm:py-6">
+      <h1 className="hidden text-2xl font-bold tracking-tight md:block">Filtri ed etichette</h1>
 
       {/* Sezione Filtri */}
       <section>
@@ -205,14 +208,14 @@ export const FiltersLabelsView: React.FC<FiltersLabelsViewProps> = ({
                 placeholder="Nome filtro (es. Urgenti oggi)"
                 value={fltName}
                 onChange={(e) => setFltName(e.target.value)}
-                className="rounded-lg border border-[#DDDDDD] bg-white px-2.5 py-1.5 outline-none dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+                className="rounded-lg border border-[#DDDDDD] bg-white px-2.5 py-2 text-base outline-none sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
               />
               <input
                 type="text"
                 placeholder="Query (es. p1 & oggi, #Lavoro | @veloce)"
                 value={fltQuery}
                 onChange={(e) => setFltQuery(e.target.value)}
-                className="rounded-lg border border-[#DDDDDD] bg-white px-2.5 py-1.5 outline-none dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+                className="rounded-lg border border-[#DDDDDD] bg-white px-2.5 py-2 text-base outline-none sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
               />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -283,7 +286,7 @@ export const FiltersLabelsView: React.FC<FiltersLabelsViewProps> = ({
                       e.stopPropagation();
                       void deleteSavedFilter(flt.id);
                     }}
-                    className="rounded p-1 text-[#999999] opacity-0 hover:text-[#D1453B] group-hover:opacity-100"
+                    className="rounded p-2 text-[#999999] opacity-100 hover:text-[#D1453B] md:p-1 md:opacity-0 md:group-hover:opacity-100"
                     title="Elimina filtro"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -324,7 +327,7 @@ export const FiltersLabelsView: React.FC<FiltersLabelsViewProps> = ({
               placeholder="Nome etichetta (es. urgente)"
               value={lblName}
               onChange={(e) => setLblName(e.target.value)}
-              className="flex-1 rounded-lg border border-[#DDDDDD] bg-white px-2.5 py-1.5 outline-none dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+              className="flex-1 rounded-lg border border-[#DDDDDD] bg-white px-2.5 py-2 text-base outline-none sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
             />
             <div className="flex items-center gap-1">
               {TODOIST_COLORS.slice(0, 6).map((c) => (
@@ -378,7 +381,7 @@ export const FiltersLabelsView: React.FC<FiltersLabelsViewProps> = ({
                       e.stopPropagation();
                       void deleteLabel(lbl.id);
                     }}
-                    className="rounded p-1 text-[#999999] opacity-0 hover:text-[#D1453B] group-hover:opacity-100"
+                    className="rounded p-2 text-[#999999] opacity-100 hover:text-[#D1453B] md:p-1 md:opacity-0 md:group-hover:opacity-100"
                     title="Elimina etichetta"
                   >
                     <Trash2 className="h-3.5 w-3.5" />

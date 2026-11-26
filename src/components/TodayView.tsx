@@ -97,10 +97,10 @@ export const TodayView: React.FC<TodayViewProps> = ({
     );
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-8">
-      <div className="mb-6">
-        <h1 className="text-2xl font-bold tracking-tight">Oggi</h1>
-        <div className="mt-1 flex items-center gap-1.5 text-xs text-[#777777] dark:text-[#999999]">
+    <div className="mx-auto w-full max-w-3xl px-4 pt-3 pb-6 sm:px-8 sm:py-6">
+      <div className="mb-5 sm:mb-6">
+        <h1 className="hidden text-2xl font-bold tracking-tight md:block">Oggi</h1>
+        <div className="flex items-center gap-1.5 text-xs text-[#777777] md:mt-1 dark:text-[#999999]">
           <CheckCircle2 className="h-3.5 w-3.5" />
           <span>{totalCount} attività</span>
         </div>
@@ -143,7 +143,7 @@ export const TodayView: React.FC<TodayViewProps> = ({
 
         <div>{todayTasks.map(renderTask)}</div>
 
-        <div className="mt-3">
+        <div className="mt-3 hidden md:block">
           {adding ? (
             <InlineTaskEditor
               projects={projects}

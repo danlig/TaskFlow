@@ -1,6 +1,7 @@
 import React from 'react';
 import { X } from 'lucide-react';
 import type { Label, Project, Section } from '../types/todo';
+import { BottomSheet } from './BottomSheet';
 import { InlineTaskEditor, type TaskComposerValues } from './InlineTaskEditor';
 
 interface QuickAddModalProps {
@@ -27,14 +28,14 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-40 flex items-start justify-center bg-black/40 px-4 pt-16 sm:pt-24"
-      onClick={onClose}
+    <BottomSheet
+      isOpen={isOpen}
+      onClose={onClose}
+      maxWidthClass="md:max-w-xl"
+      desktopAlign="top"
+      panelClassName="p-4 pt-0 md:pt-4"
     >
-      <div
-        className="w-full max-w-xl rounded-2xl bg-white p-4 shadow-2xl dark:bg-[#252525]"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="overflow-y-auto pt-1 md:pt-0">
         <div className="mb-2 flex items-center justify-between">
           <span className="text-xs font-semibold tracking-wide text-[#777777] uppercase dark:text-[#999999]">
             Aggiunta rapida (NLP italiano attivo)
@@ -42,7 +43,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md p-1 text-[#777777] hover:bg-[#F2F2F2] dark:hover:bg-[#333333]"
+            className="rounded-md p-2 text-[#777777] hover:bg-[#F2F2F2] md:p-1 dark:hover:bg-[#333333]"
             aria-label="Chiudi"
           >
             <X className="h-4 w-4" />
@@ -70,6 +71,6 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
           </code>
         </p>
       </div>
-    </div>
+    </BottomSheet>
   );
 };

@@ -69,8 +69,8 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
   };
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-8">
-      <h1 className="mb-4 text-2xl font-bold tracking-tight">Prossimi</h1>
+    <div className="mx-auto w-full max-w-3xl px-4 pt-2 pb-6 sm:px-8 sm:py-6">
+      <h1 className="mb-4 hidden text-2xl font-bold tracking-tight md:block">Prossimi</h1>
 
       {/* Striscia giorni rapida (14 giorni) */}
       <div className="sticky top-0 z-10 -mx-2 mb-6 flex gap-1.5 overflow-x-auto border-b border-[#EEEEEE] bg-white/95 px-2 py-2.5 backdrop-blur-xs dark:border-[#2F2F2F] dark:bg-[#1E1E1E]/95">
@@ -199,7 +199,7 @@ export const UpcomingView: React.FC<UpcomingViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setAddingForDay(iso)}
-                  className="group mt-1 flex items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-xs text-[#888888] hover:text-[#DC4C3E]"
+                  className="group mt-1 flex items-center gap-1.5 rounded-lg px-1.5 py-2 text-xs text-[#888888] hover:text-[#DC4C3E] sm:py-1.5"
                 >
                   <Plus className="h-3.5 w-3.5 text-[#DC4C3E]" />
                   <span>Aggiungi attività</span>

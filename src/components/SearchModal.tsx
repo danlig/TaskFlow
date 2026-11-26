@@ -62,29 +62,30 @@ export const SearchModal: React.FC<SearchModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-start justify-center bg-black/45 px-4 pt-16 sm:pt-20"
+      className="fixed inset-0 z-40 flex items-stretch justify-center bg-black/45 p-0 md:items-start md:px-4 md:pt-20"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[75vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-[#252525]"
+        className="flex h-[100dvh] w-full flex-col overflow-hidden rounded-none bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl md:h-auto md:max-h-[75vh] md:max-w-xl md:rounded-2xl md:pt-0 md:pb-0 dark:bg-[#252525]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-3 border-b border-[#EEEEEE] px-4 py-3 dark:border-[#333333]">
-          <Search className="h-4 w-4 text-[#888888]" />
+          <Search className="h-5 w-5 text-[#888888] md:h-4 md:w-4" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Cerca attività, progetti o etichette..."
-            className="flex-1 bg-transparent text-sm outline-none"
+            className="flex-1 bg-transparent text-base outline-none md:text-sm"
           />
           <button
             type="button"
             onClick={onClose}
-            className="rounded p-1 text-[#777777] hover:bg-[#F2F2F2] dark:hover:bg-[#333333]"
+            className="rounded-lg p-2 text-[#777777] hover:bg-[#F2F2F2] md:p-1 dark:hover:bg-[#333333]"
+            aria-label="Chiudi ricerca"
           >
-            <X className="h-4 w-4" />
+            <X className="h-5 w-5 md:h-4 md:w-4" />
           </button>
         </div>
 
@@ -108,7 +109,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                         onSelectTask(t);
                         onClose();
                       }}
-                      className="flex cursor-pointer items-center gap-2.5 rounded-lg px-2 py-2 hover:bg-[#F5F5F5] dark:hover:bg-[#303030]"
+                      className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-3 hover:bg-[#F5F5F5] md:gap-2.5 md:py-2 dark:hover:bg-[#303030]"
                     >
                       <TaskCheckbox
                         priority={t.priority}

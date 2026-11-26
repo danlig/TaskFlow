@@ -104,8 +104,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }
   };
 
+  const runActionAndCloseMobile = (fn: () => void) => {
+    fn();
+    if (window.innerWidth < 768) {
+      onCloseMobile();
+    }
+  };
+
   const navBtnClass = (active: boolean) =>
-    `group flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[14px] transition-colors ${
+    `group flex w-full items-center justify-between rounded-lg px-2.5 py-2.5 text-[14px] transition-colors md:py-2 ${
       active
         ? 'bg-[#FFEFE5] font-semibold text-[#DC4C3E] dark:bg-[#3B2624] dark:text-[#FF7A6E]'
         : 'text-[#202020] hover:bg-[#F2EFEA] dark:text-[#EDEDED] dark:hover:bg-[#303030]'
@@ -121,7 +128,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-30 flex w-[280px] shrink-0 flex-col border-r border-[#EEEEEE] bg-[#FCFAF8] transition-transform duration-200 md:static dark:border-[#2F2F2F] dark:bg-[#262626] ${
+        className={`fixed inset-y-0 left-0 z-30 flex w-[85vw] max-w-[320px] shrink-0 flex-col border-r border-[#EEEEEE] bg-[#FCFAF8] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] transition-transform duration-200 md:static md:w-[280px] md:pt-0 md:pb-0 dark:border-[#2F2F2F] dark:bg-[#262626] ${
           isOpen ? 'translate-x-0' : '-translate-x-full md:hidden'
         }`}
       >
@@ -146,15 +153,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               onClick={onCycleTheme}
               title={`Tema: ${theme === 'system' ? 'Sistema' : theme === 'dark' ? 'Scuro' : 'Chiaro'}`}
-              className="rounded-lg p-1.5 text-[#666666] hover:bg-[#EFECE7] dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
+              className="rounded-lg p-2 text-[#666666] hover:bg-[#EFECE7] md:p-1.5 dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
             >
               {theme === 'dark' ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
             </button>
             <button
               type="button"
-              onClick={onOpenSettings}
+              onClick={() => runActionAndCloseMobile(onOpenSettings)}
               title="Impostazioni e Backup"
-              className="rounded-lg p-1.5 text-[#666666] hover:bg-[#EFECE7] dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
+              className="rounded-lg p-2 text-[#666666] hover:bg-[#EFECE7] md:p-1.5 dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
             >
               <Settings className="h-4 w-4" />
             </button>
@@ -162,7 +169,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               type="button"
               onClick={onToggleCollapse}
               title="Nascondi barra laterale"
-              className="rounded-lg p-1.5 text-[#666666] hover:bg-[#EFECE7] dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
+              className="rounded-lg p-2 text-[#666666] hover:bg-[#EFECE7] md:p-1.5 dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
             >
               <PanelLeftClose className="h-4 w-4" />
             </button>
@@ -173,24 +180,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="space-y-1 px-2.5 py-1.5">
           <button
             type="button"
-            onClick={onOpenQuickAdd}
-            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[14px] font-semibold text-[#DC4C3E] transition-colors hover:bg-[#F5EBE8] dark:text-[#FF7A6E] dark:hover:bg-[#382725]"
+            onClick={() => runActionAndCloseMobile(onOpenQuickAdd)}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-left text-[14px] font-semibold text-[#DC4C3E] transition-colors hover:bg-[#F5EBE8] md:py-2 dark:text-[#FF7A6E] dark:hover:bg-[#382725]"
           >
             <PlusCircle className="h-[18px] w-[18px]" />
             <span>Aggiungi attività</span>
-            <kbd className="ml-auto rounded bg-black/5 px-1.5 py-0.5 text-[10px] font-medium text-[#777777] dark:bg-white/10 dark:text-[#AAAAAA]">
+            <kbd className="ml-auto hidden rounded bg-black/5 px-1.5 py-0.5 text-[10px] font-medium text-[#777777] md:inline-block dark:bg-white/10 dark:text-[#AAAAAA]">
               Q
             </kbd>
           </button>
 
           <button
             type="button"
-            onClick={onOpenSearch}
-            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[14px] text-[#444444] transition-colors hover:bg-[#F2EFEA] dark:text-[#CCCCCC] dark:hover:bg-[#303030]"
+            onClick={() => runActionAndCloseMobile(onOpenSearch)}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-left text-[14px] text-[#444444] transition-colors hover:bg-[#F2EFEA] md:py-2 dark:text-[#CCCCCC] dark:hover:bg-[#303030]"
           >
             <Search className="h-[18px] w-[18px] text-[#666666] dark:text-[#999999]" />
             <span>Cerca</span>
-            <kbd className="ml-auto rounded bg-black/5 px-1.5 py-0.5 text-[10px] font-medium text-[#777777] dark:bg-white/10 dark:text-[#AAAAAA]">
+            <kbd className="ml-auto hidden rounded bg-black/5 px-1.5 py-0.5 text-[10px] font-medium text-[#777777] md:inline-block dark:bg-white/10 dark:text-[#AAAAAA]">
               Ctrl K
             </kbd>
           </button>
@@ -334,9 +341,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
               </span>
               <button
                 type="button"
-                onClick={onCreateProject}
+                onClick={() => runActionAndCloseMobile(onCreateProject)}
                 title="Nuovo progetto"
-                className="rounded p-1 text-[#666666] hover:bg-[#EAE6E0] hover:text-[#202020] dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
+                className="rounded p-1.5 text-[#666666] hover:bg-[#EAE6E0] hover:text-[#202020] md:p-1 dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
               >
                 <Plus className="h-4 w-4" />
               </button>
@@ -346,8 +353,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {userProjects.length === 0 ? (
                 <button
                   type="button"
-                  onClick={onCreateProject}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs text-[#777777] hover:bg-[#F2EFEA] dark:text-[#999999] dark:hover:bg-[#303030]"
+                  onClick={() => runActionAndCloseMobile(onCreateProject)}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-xs text-[#777777] hover:bg-[#F2EFEA] md:py-2 dark:text-[#999999] dark:hover:bg-[#303030]"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   Crea il tuo primo progetto
@@ -368,7 +375,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         </span>
                         <span className="flex items-center gap-1">
                           {(counts.byProject[proj.id] ?? 0) > 0 && (
-                            <span className="text-xs text-[#777777] group-hover:hidden">
+                            <span className="text-xs text-[#777777] md:group-hover:hidden">
                               {counts.byProject[proj.id]}
                             </span>
                           )}
@@ -379,7 +386,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               e.stopPropagation();
                               setMenuProjectId(menuProjectId === proj.id ? null : proj.id);
                             }}
-                            className="hidden rounded p-0.5 text-[#777777] hover:bg-black/10 group-hover:inline-flex dark:hover:bg-white/10"
+                            className="inline-flex rounded p-1.5 text-[#777777] hover:bg-black/10 md:hidden md:p-0.5 md:group-hover:inline-flex dark:hover:bg-white/10"
                           >
                             <MoreHorizontal className="h-4 w-4" />
                           </span>
@@ -387,44 +394,50 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       </button>
 
                       {menuProjectId === proj.id && (
-                        <div
-                          className="absolute top-9 right-2 z-30 w-44 rounded-xl border border-[#E5E5E5] bg-white p-1.5 text-xs shadow-xl dark:border-[#3A3A3A] dark:bg-[#2A2A2A]"
-                          onMouseLeave={() => setMenuProjectId(null)}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMenuProjectId(null);
-                              onToggleFavoriteProject(proj);
-                            }}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-[#F5F5F5] dark:hover:bg-[#333333]"
+                        <>
+                          <div
+                            className="fixed inset-0 z-20"
+                            onClick={() => setMenuProjectId(null)}
+                          />
+                          <div
+                            className="absolute top-10 right-2 z-30 w-48 rounded-xl border border-[#E5E5E5] bg-white p-1.5 text-xs shadow-xl md:top-9 md:w-44 dark:border-[#3A3A3A] dark:bg-[#2A2A2A]"
+                            onMouseLeave={() => setMenuProjectId(null)}
                           >
-                            <Star className="h-3.5 w-3.5 text-[#EB8909]" />
-                            {proj.isFavorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMenuProjectId(null);
-                              onEditProject(proj);
-                            }}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 hover:bg-[#F5F5F5] dark:hover:bg-[#333333]"
-                          >
-                            <Settings className="h-3.5 w-3.5" />
-                            Modifica progetto
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setMenuProjectId(null);
-                              onDeleteProject(proj);
-                            }}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[#D1453B] hover:bg-red-50 dark:hover:bg-red-950/30"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                            Elimina progetto
-                          </button>
-                        </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMenuProjectId(null);
+                                onToggleFavoriteProject(proj);
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 hover:bg-[#F5F5F5] md:py-1.5 dark:hover:bg-[#333333]"
+                            >
+                              <Star className="h-3.5 w-3.5 text-[#EB8909]" />
+                              {proj.isFavorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMenuProjectId(null);
+                                runActionAndCloseMobile(() => onEditProject(proj));
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 hover:bg-[#F5F5F5] md:py-1.5 dark:hover:bg-[#333333]"
+                            >
+                              <Settings className="h-3.5 w-3.5" />
+                              Modifica progetto
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMenuProjectId(null);
+                                void onDeleteProject(proj);
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-[#D1453B] hover:bg-red-50 md:py-1.5 dark:hover:bg-red-950/30"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Elimina progetto
+                            </button>
+                          </div>
+                        </>
                       )}
                     </div>
                   );

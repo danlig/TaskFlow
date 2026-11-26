@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Menu, PanelLeftOpen, Plus, Search } from 'lucide-react';
+import { ArrowLeft, Hash, PanelLeftOpen, Search } from 'lucide-react';
 import {
   createProject,
   createTask,
@@ -26,6 +26,7 @@ import type { TaskComposerValues } from './components/InlineTaskEditor';
 import { CompletedView } from './components/CompletedView';
 import { FiltersLabelsView } from './components/FiltersLabelsView';
 import { InboxView } from './components/InboxView';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { ProjectModal } from './components/ProjectModal';
 import { ProjectView } from './components/ProjectView';
 import { QuickAddModal } from './components/QuickAddModal';
@@ -197,9 +198,36 @@ const MainShell: React.FC = () => {
     activeView.type === 'project' ? activeView.projectId : INBOX_PROJECT_ID;
   const defaultQuickAddDueDate = activeView.type === 'today' ? getTodayISO() : null;
 
+  const mobileHeader = useMemo(() => {
+    switch (activeView.type) {
+      case 'today':
+        return { title: 'Oggi' };
+      case 'inbox':
+        return { title: 'Inbox' };
+      case 'upcoming':
+        return { title: 'Prossimi' };
+      case 'filters-labels':
+        return { title: 'Filtri ed etichette' };
+      case 'completed':
+        return { title: 'Completati' };
+      case 'project': {
+        const proj = projects.find((p) => p.id === activeView.projectId);
+        return { title: proj?.name ?? 'Progetto', projectColor: proj?.color };
+      }
+      case 'filter': {
+        const flt = filters.find((f) => f.id === activeView.filterId);
+        return { title: flt?.name ?? 'Filtro', showBack: true };
+      }
+      case 'label': {
+        const lbl = labels.find((l) => l.id === activeView.labelId);
+        return { title: lbl ? `@${lbl.name}` : 'Etichetta', showBack: true };
+      }
+    }
+  }, [activeView, projects, filters, labels]);
+
   if (!ready) {
     return (
-      <div className="flex h-screen items-center justify-center bg-white text-sm text-[#777777] dark:bg-[#1E1E1E]">
+      <div className="flex h-[100dvh] items-center justify-center bg-white text-sm text-[#777777] dark:bg-[#1E1E1E]">
         Caricamento TaskFlow...
       </div>
     );
@@ -340,8 +368,15 @@ const MainShell: React.FC = () => {
     }
   };
 
+  const hasOpenModal =
+    quickAddOpen ||
+    searchOpen ||
+    settingsOpen ||
+    projectModalOpen ||
+    Boolean(detailTaskId);
+
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-white text-[#202020] dark:bg-[#1E1E1E] dark:text-[#EDEDED]">
+    <div className="flex h-[100dvh] w-screen overflow-hidden bg-white text-[#202020] dark:bg-[#1E1E1E] dark:text-[#EDEDED]">
       <Sidebar
         isOpen={sidebarOpen}
         onCloseMobile={() => setSidebarOpen(false)}
@@ -390,54 +425,72 @@ const MainShell: React.FC = () => {
       />
 
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top bar minimale su mobile o quando sidebar è chiusa */}
-        <header className="flex h-12 shrink-0 items-center justify-between px-3 sm:px-4">
-          <div className="flex items-center gap-2">
+        {/* Top bar: compatta su mobile con titolo vista + cerca; su desktop solo toggle sidebar */}
+        <header className="flex min-h-12 shrink-0 items-center justify-between border-b border-[#F0F0F0] bg-white px-4 pt-[env(safe-area-inset-top)] md:border-b-0 md:bg-transparent md:px-4 md:pt-0 dark:border-[#2A2A2A] dark:bg-[#1E1E1E] md:dark:bg-transparent">
+          <div className="flex min-w-0 items-center gap-2">
             {!sidebarOpen && (
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
-                className="rounded-lg p-1.5 text-[#555555] hover:bg-[#F2F2F2] dark:text-[#BBBBBB] dark:hover:bg-[#2C2C2C]"
+                className="hidden rounded-lg p-1.5 text-[#555555] hover:bg-[#F2F2F2] md:inline-flex dark:text-[#BBBBBB] dark:hover:bg-[#2C2C2C]"
                 aria-label="Apri barra laterale"
               >
-                <PanelLeftOpen className="hidden h-5 w-5 md:block" />
-                <Menu className="h-5 w-5 md:hidden" />
+                <PanelLeftOpen className="h-5 w-5" />
               </button>
             )}
-            {sidebarOpen && (
-              <button
-                type="button"
-                onClick={() => setSidebarOpen(true)}
-                className="rounded-lg p-1.5 text-[#555555] hover:bg-[#F2F2F2] md:hidden dark:text-[#BBBBBB]"
-                aria-label="Menu"
-              >
-                <Menu className="h-5 w-5" />
-              </button>
-            )}
+
+            <div className="flex min-w-0 items-center gap-2 md:hidden">
+              {mobileHeader.showBack && (
+                <button
+                  type="button"
+                  onClick={() => setActiveView({ type: 'filters-labels' })}
+                  className="-ml-2 flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#555555] active:bg-[#F2F2F2] dark:text-[#BBBBBB] dark:active:bg-[#2C2C2C]"
+                  aria-label="Indietro"
+                >
+                  <ArrowLeft className="h-5 w-5" />
+                </button>
+              )}
+              {mobileHeader.projectColor && (
+                <Hash
+                  className="h-5 w-5 shrink-0"
+                  style={{ color: mobileHeader.projectColor }}
+                />
+              )}
+              <span className="truncate text-[17px] font-bold tracking-tight">
+                {mobileHeader.title}
+              </span>
+            </div>
           </div>
 
-          <div className="flex items-center gap-1 md:hidden">
+          <div className="flex items-center md:hidden">
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="rounded-lg p-2 text-[#555555] hover:bg-[#F2F2F2] dark:text-[#BBBBBB]"
+              className="-mr-2 flex h-10 w-10 items-center justify-center rounded-full text-[#555555] active:bg-[#F2F2F2] dark:text-[#BBBBBB] dark:active:bg-[#2C2C2C]"
               aria-label="Cerca"
             >
               <Search className="h-5 w-5" />
             </button>
-            <button
-              type="button"
-              onClick={() => setQuickAddOpen(true)}
-              className="rounded-lg p-2 text-[#DC4C3E] hover:bg-[#FFF0EE]"
-              aria-label="Aggiungi attività"
-            >
-              <Plus className="h-5 w-5" />
-            </button>
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto">{renderMainView()}</main>
+        <main className="flex-1 overflow-y-auto pb-[calc(84px+env(safe-area-inset-bottom))] md:pb-0">
+          {renderMainView()}
+        </main>
       </div>
+
+      <MobileBottomNav
+        activeView={activeView}
+        sidebarOpen={sidebarOpen}
+        hideFab={sidebarOpen || hasOpenModal}
+        counts={counts}
+        onSelectView={(view) => {
+          setActiveView(view);
+          setSidebarOpen(false);
+        }}
+        onOpenBrowse={() => setSidebarOpen(true)}
+        onOpenQuickAdd={() => setQuickAddOpen(true)}
+      />
 
       {/* Modali globali */}
       <QuickAddModal

@@ -39,11 +39,11 @@ export const CompletedView: React.FC<CompletedViewProps> = ({
   }, [tasks]);
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-8">
-      <div className="mb-6 flex items-center justify-between">
+    <div className="mx-auto w-full max-w-3xl px-4 pt-3 pb-6 sm:px-8 sm:py-6">
+      <div className="mb-5 flex items-center justify-between sm:mb-6">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Attività completate</h1>
-          <p className="mt-1 text-xs text-[#777777] dark:text-[#999999]">
+          <h1 className="hidden text-2xl font-bold tracking-tight md:block">Attività completate</h1>
+          <p className="text-xs text-[#777777] md:mt-1 dark:text-[#999999]">
             Clicca sul cerchio di un’attività per ripristinarla.
           </p>
         </div>

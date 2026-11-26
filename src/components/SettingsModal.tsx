@@ -5,6 +5,7 @@ import { updateSettings } from '../db/database';
 import { seedSampleData } from '../db/seed';
 import type { AppSettings } from '../types/todo';
 import { useToast } from '../context/ToastContext';
+import { BottomSheet } from './BottomSheet';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -78,20 +79,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/45 p-4"
-      onClick={onClose}
+    <BottomSheet
+      isOpen={isOpen}
+      onClose={onClose}
+      maxWidthClass="md:max-w-lg"
+      panelClassName="p-5 pt-0 md:pt-5"
     >
-      <div
-        className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl dark:bg-[#252525]"
-        onClick={(e) => e.stopPropagation()}
-      >
+      <div className="overflow-y-auto pt-1 md:pt-0">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-base font-bold">Impostazioni & Backup locale</h2>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1 text-[#777777] hover:bg-[#F2F2F2] dark:hover:bg-[#333333]"
+            className="rounded-lg p-2 text-[#777777] hover:bg-[#F2F2F2] md:p-1 dark:hover:bg-[#333333]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -115,7 +115,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   key={id}
                   type="button"
                   onClick={() => void updateSettings({ theme: id })}
-                  className={`flex items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-medium transition-colors ${
+                  className={`flex items-center justify-center gap-2 rounded-xl border py-3 text-xs font-medium transition-colors sm:py-2.5 ${
                     currentTheme === id
                       ? 'border-[#DC4C3E] bg-[#DC4C3E]/10 text-[#DC4C3E]'
                       : 'border-[#E5E5E5] hover:bg-[#F7F7F7] dark:border-[#3A3A3A] dark:hover:bg-[#303030]'
@@ -129,9 +129,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           {/* Notifiche */}
-          <div className="flex items-center justify-between rounded-xl border border-[#EEEEEE] p-3.5 dark:border-[#333333]">
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[#EEEEEE] p-3.5 dark:border-[#333333]">
             <div className="flex items-start gap-3">
-              <Bell className="mt-0.5 h-4 w-4 text-[#DC4C3E]" />
+              <Bell className="mt-0.5 h-4 w-4 shrink-0 text-[#DC4C3E]" />
               <div>
                 <div className="text-xs font-semibold">Promemoria Web Notifications</div>
                 <div className="text-[11px] text-[#777777] dark:text-[#999999]">
@@ -142,7 +142,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <button
               type="button"
               onClick={handleToggleNotifications}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+              className={`shrink-0 rounded-lg px-3 py-2 text-xs font-semibold transition-colors sm:py-1.5 ${
                 notificationsEnabled
                   ? 'bg-[#058527]/15 text-[#058527] dark:text-[#4BB543]'
                   : 'bg-[#F3F3F3] text-[#444444] hover:bg-[#E7E7E7] dark:bg-[#333333] dark:text-[#CCCCCC]'
@@ -164,7 +164,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   await exportDatabaseToJson();
                   showToast({ message: 'Backup JSON esportato' });
                 }}
-                className="flex items-center justify-center gap-2 rounded-xl border border-[#E0E0E0] px-3 py-2.5 text-xs font-semibold hover:bg-[#F5F5F5] dark:border-[#3A3A3A] dark:hover:bg-[#303030]"
+                className="flex items-center justify-center gap-2 rounded-xl border border-[#E0E0E0] px-3 py-3 text-xs font-semibold hover:bg-[#F5F5F5] sm:py-2.5 dark:border-[#3A3A3A] dark:hover:bg-[#303030]"
               >
                 <Download className="h-4 w-4 text-[#246FE0]" />
                 Esporta backup JSON
@@ -174,7 +174,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 type="button"
                 disabled={importing}
                 onClick={() => fileInputRef.current?.click()}
-                className="flex items-center justify-center gap-2 rounded-xl border border-[#E0E0E0] px-3 py-2.5 text-xs font-semibold hover:bg-[#F5F5F5] disabled:opacity-50 dark:border-[#3A3A3A] dark:hover:bg-[#303030]"
+                className="flex items-center justify-center gap-2 rounded-xl border border-[#E0E0E0] px-3 py-3 text-xs font-semibold hover:bg-[#F5F5F5] disabled:opacity-50 sm:py-2.5 dark:border-[#3A3A3A] dark:hover:bg-[#303030]"
               >
                 <Upload className="h-4 w-4 text-[#DC4C3E]" />
                 {importing ? 'Importazione...' : 'Importa da JSON'}
@@ -190,7 +190,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           {/* Ripristina esempi */}
-          <div className="flex items-center justify-between border-t border-[#EEEEEE] pt-3 text-xs dark:border-[#333333]">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EEEEEE] pt-3 text-xs dark:border-[#333333]">
             <span className="text-[#777777] dark:text-[#999999]">
               Tutti i dati restano salvati solo sul tuo dispositivo.
             </span>
@@ -201,7 +201,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 await updateSettings({ sampleDataDismissed: false });
                 showToast({ message: 'Dati di esempio ripristinati' });
               }}
-              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#666666] hover:bg-[#F2F2F2] dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
+              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-2 text-xs font-medium text-[#666666] hover:bg-[#F2F2F2] sm:py-1.5 dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               Ripristina esempi
@@ -209,6 +209,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </BottomSheet>
   );
 };

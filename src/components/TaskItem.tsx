@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Calendar,
+  Check,
   GripVertical,
   Hash,
   ListTree,
@@ -51,41 +52,149 @@ export const TaskItem: React.FC<TaskItemProps> = ({
 
   const taskLabels = labels.filter((l) => task.labelIds.includes(l.id));
 
+  const [offsetX, setOffsetX] = useState(0);
+  const [isSwiping, setIsSwiping] = useState(false);
+  const swipeRef = useRef<{
+    startX: number;
+    startY: number;
+    locked: 'horizontal' | 'vertical' | null;
+    moved: boolean;
+  }>({ startX: 0, startY: 0, locked: null, moved: false });
+  const suppressClickUntilRef = useRef(0);
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    swipeRef.current = {
+      startX: t.clientX,
+      startY: t.clientY,
+      locked: null,
+      moved: false,
+    };
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - swipeRef.current.startX;
+    const dy = t.clientY - swipeRef.current.startY;
+
+    if (swipeRef.current.locked === null) {
+      if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+        if (Math.abs(dx) > Math.abs(dy) * 1.2) {
+          swipeRef.current.locked = 'horizontal';
+          setIsSwiping(true);
+        } else {
+          swipeRef.current.locked = 'vertical';
+        }
+      }
+    }
+
+    if (swipeRef.current.locked === 'horizontal') {
+      swipeRef.current.moved = true;
+      setOffsetX(Math.max(-110, Math.min(110, dx)));
+    }
+  };
+
+  const finishSwipe = () => {
+    const wasHorizontal = swipeRef.current.locked === 'horizontal';
+    const currentOffset = offsetX;
+
+    if (swipeRef.current.moved) {
+      suppressClickUntilRef.current = Date.now() + 350;
+    }
+
+    setIsSwiping(false);
+    setOffsetX(0);
+    swipeRef.current.locked = null;
+    swipeRef.current.moved = false;
+
+    if (!wasHorizontal) return;
+
+    if (currentOffset >= 72) {
+      navigator.vibrate?.(12);
+      onToggleComplete(task);
+    } else if (currentOffset <= -72) {
+      navigator.vibrate?.(15);
+      onDelete(task);
+    }
+  };
+
   return (
-    <div
-      onClick={() => onOpenDetail(task)}
-      className="group relative flex cursor-pointer items-start gap-2.5 border-b border-[#F0F0F0] px-2 py-2.5 transition-colors hover:bg-[#FAFAFA] dark:border-[#2A2A2A] dark:hover:bg-[#252525]"
-    >
-      {draggableHandleProps && (
-        <button
-          type="button"
-          {...draggableHandleProps}
-          onClick={(e) => e.stopPropagation()}
-          className="mt-0.5 -ml-1 hidden cursor-grab touch-none rounded p-0.5 text-[#AAAAAA] opacity-0 hover:text-[#666666] group-hover:opacity-100 sm:inline-flex dark:hover:text-[#CCCCCC]"
-          aria-label="Trascina attività"
-        >
-          <GripVertical className="h-4 w-4" />
-        </button>
-      )}
-
-      <div className="mt-0.5">
-        <TaskCheckbox
-          priority={task.priority}
-          checked={task.isCompleted}
-          onToggle={() => onToggleComplete(task)}
-        />
-      </div>
-
-      <div className="min-w-0 flex-1">
+    <div className="relative overflow-hidden border-b border-[#F0F0F0] dark:border-[#2A2A2A]">
+      {offsetX !== 0 && (
         <div
-          className={`text-[14px] leading-[20px] break-words ${
-            task.isCompleted
-              ? 'text-[#888888] line-through dark:text-[#777777]'
-              : 'text-[#202020] dark:text-[#EDEDED]'
+          className={`absolute inset-0 flex items-center px-4 text-xs font-semibold text-white ${
+            offsetX > 0 ? 'justify-start bg-[#058527]' : 'justify-end bg-[#D1453B]'
           }`}
         >
-          {task.title}
+          {offsetX > 0 ? (
+            <span className="inline-flex items-center gap-1.5">
+              <Check className="h-4 w-4" strokeWidth={2.5} />
+              {task.isCompleted ? 'Ripristina' : 'Completa'}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5">
+              Elimina
+              <Trash2 className="h-4 w-4" />
+            </span>
+          )}
         </div>
+      )}
+
+      <div
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={finishSwipe}
+        onTouchCancel={finishSwipe}
+        onClick={() => {
+          if (Date.now() < suppressClickUntilRef.current) return;
+          onOpenDetail(task);
+        }}
+        style={
+          offsetX !== 0
+            ? {
+                transform: `translateX(${offsetX}px)`,
+                transition: isSwiping ? 'none' : 'transform 200ms ease-out',
+              }
+            : {
+                transition: isSwiping ? 'none' : 'transform 200ms ease-out',
+              }
+        }
+        className={`group relative flex cursor-pointer touch-pan-y items-start gap-3 px-2.5 py-3 transition-colors hover:bg-[#FAFAFA] sm:gap-2.5 sm:px-2 sm:py-2.5 dark:hover:bg-[#252525] ${
+          offsetX !== 0 ? 'bg-white dark:bg-[#1E1E1E]' : ''
+        }`}
+      >
+        {draggableHandleProps && (
+          <button
+            type="button"
+            {...draggableHandleProps}
+            onClick={(e) => e.stopPropagation()}
+            className="mt-0.5 -ml-1 hidden cursor-grab touch-none rounded p-0.5 text-[#AAAAAA] opacity-0 hover:text-[#666666] group-hover:opacity-100 sm:inline-flex dark:hover:text-[#CCCCCC]"
+            aria-label="Trascina attività"
+          >
+            <GripVertical className="h-4 w-4" />
+          </button>
+        )}
+
+        <div className="mt-0.5">
+          <TaskCheckbox
+            priority={task.priority}
+            checked={task.isCompleted}
+            onToggle={() => onToggleComplete(task)}
+          />
+        </div>
+
+        <div className="min-w-0 flex-1">
+          <div
+            className={`text-[15px] leading-[22px] break-words sm:text-[14px] sm:leading-[20px] ${
+              task.isCompleted
+                ? 'text-[#888888] line-through dark:text-[#777777]'
+                : 'text-[#202020] dark:text-[#EDEDED]'
+            }`}
+          >
+            {task.title}
+          </div>
 
         {task.description && (
           <p className="mt-0.5 line-clamp-1 text-xs text-[#666666] dark:text-[#9A9A9A]">
@@ -149,8 +258,8 @@ export const TaskItem: React.FC<TaskItemProps> = ({
         )}
       </div>
 
-      {/* Azioni rapide su hover */}
-      <div className="flex shrink-0 items-center gap-1 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100">
+      {/* Azioni rapide desktop su hover (nascoste su mobile: si usa tap o swipe) */}
+      <div className="hidden shrink-0 items-center gap-1 transition-opacity sm:flex sm:opacity-0 sm:group-hover:opacity-100">
         {onEditInline && (
           <button
             type="button"
@@ -175,6 +284,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
         >
           <Trash2 className="h-3.5 w-3.5" />
         </button>
+      </div>
       </div>
     </div>
   );

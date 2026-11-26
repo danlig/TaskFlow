@@ -186,7 +186,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
           }
         }}
         placeholder="Nome attività (es. Riunione domani alle 10 p1 #Lavoro)"
-        className="w-full bg-transparent text-[14px] font-medium text-[#202020] placeholder-[#999999] outline-none dark:text-[#EDEDED] dark:placeholder-[#777777]"
+        className="w-full bg-transparent text-base font-medium text-[#202020] placeholder-[#999999] outline-none sm:text-[14px] dark:text-[#EDEDED] dark:placeholder-[#777777]"
       />
 
       <textarea
@@ -194,7 +194,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
         onChange={(e) => setDescription(e.target.value)}
         placeholder="Descrizione"
         rows={2}
-        className="mt-1.5 w-full resize-none bg-transparent text-[13px] text-[#555555] placeholder-[#AAAAAA] outline-none dark:text-[#BBBBBB] dark:placeholder-[#666666]"
+        className="mt-1.5 w-full resize-none bg-transparent text-base text-[#555555] placeholder-[#AAAAAA] outline-none sm:text-[13px] dark:text-[#BBBBBB] dark:placeholder-[#666666]"
       />
 
       {/* Anteprima NLP live */}
@@ -219,7 +219,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
         <button
           type="button"
           onClick={() => setOpenMenu(openMenu === 'date' ? null : 'date')}
-          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+          className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors sm:px-2.5 sm:py-1 ${
             effectiveDueDate
               ? 'border-[#058527]/30 bg-[#058527]/10 text-[#058527] dark:border-[#4BB543]/30 dark:text-[#4BB543]'
               : 'border-[#E0E0E0] text-[#555555] hover:bg-[#F5F5F5] dark:border-[#3A3A3A] dark:text-[#BBBBBB] dark:hover:bg-[#303030]'
@@ -253,7 +253,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
         <button
           type="button"
           onClick={() => setOpenMenu(openMenu === 'priority' ? null : 'priority')}
-          className="inline-flex items-center gap-1.5 rounded-md border border-[#E0E0E0] px-2.5 py-1 text-xs font-medium text-[#555555] transition-colors hover:bg-[#F5F5F5] dark:border-[#3A3A3A] dark:text-[#BBBBBB] dark:hover:bg-[#303030]"
+          className="inline-flex items-center gap-1.5 rounded-md border border-[#E0E0E0] px-3 py-1.5 text-xs font-medium text-[#555555] transition-colors hover:bg-[#F5F5F5] sm:px-2.5 sm:py-1 dark:border-[#3A3A3A] dark:text-[#BBBBBB] dark:hover:bg-[#303030]"
           style={
             effectivePriority < 4
               ? {
@@ -272,7 +272,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
         <button
           type="button"
           onClick={() => setOpenMenu(openMenu === 'labels' ? null : 'labels')}
-          className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+          className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors sm:px-2.5 sm:py-1 ${
             effectiveLabelIds.length > 0
               ? 'border-[#246FE0]/40 bg-[#246FE0]/10 text-[#246FE0] dark:text-[#68A2FF]'
               : 'border-[#E0E0E0] text-[#555555] hover:bg-[#F5F5F5] dark:border-[#3A3A3A] dark:text-[#BBBBBB] dark:hover:bg-[#303030]'
@@ -288,26 +288,26 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
 
         {/* Popover Data / Ora / Ricorrenza */}
         {openMenu === 'date' && (
-          <div className="absolute top-9 left-0 z-30 w-72 rounded-xl border border-[#E5E5E5] bg-white p-3 shadow-xl dark:border-[#3A3A3A] dark:bg-[#2A2A2A]">
+          <div className="mt-2 w-full rounded-xl border border-[#E5E5E5] bg-white p-3 shadow-lg sm:absolute sm:top-9 sm:left-0 sm:z-30 sm:mt-0 sm:w-72 sm:shadow-xl dark:border-[#3A3A3A] dark:bg-[#2A2A2A]">
             <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs">
               <button
                 type="button"
                 onClick={() => setManualDueDate(todayISO)}
-                className="rounded-md bg-[#F5F5F5] px-2.5 py-1.5 text-left font-medium hover:bg-[#EAEAEA] dark:bg-[#333333] dark:hover:bg-[#3D3D3D]"
+                className="rounded-md bg-[#F5F5F5] px-2.5 py-2.5 text-left font-medium hover:bg-[#EAEAEA] sm:py-1.5 dark:bg-[#333333] dark:hover:bg-[#3D3D3D]"
               >
                 Oggi
               </button>
               <button
                 type="button"
                 onClick={() => setManualDueDate(addDaysISO(todayISO, 1))}
-                className="rounded-md bg-[#F5F5F5] px-2.5 py-1.5 text-left font-medium hover:bg-[#EAEAEA] dark:bg-[#333333] dark:hover:bg-[#3D3D3D]"
+                className="rounded-md bg-[#F5F5F5] px-2.5 py-2.5 text-left font-medium hover:bg-[#EAEAEA] sm:py-1.5 dark:bg-[#333333] dark:hover:bg-[#3D3D3D]"
               >
                 Domani
               </button>
               <button
                 type="button"
                 onClick={() => setManualDueDate(addDaysISO(todayISO, 7))}
-                className="rounded-md bg-[#F5F5F5] px-2.5 py-1.5 text-left font-medium hover:bg-[#EAEAEA] dark:bg-[#333333] dark:hover:bg-[#3D3D3D]"
+                className="rounded-md bg-[#F5F5F5] px-2.5 py-2.5 text-left font-medium hover:bg-[#EAEAEA] sm:py-1.5 dark:bg-[#333333] dark:hover:bg-[#3D3D3D]"
               >
                 Tra 7 giorni
               </button>
@@ -318,7 +318,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
                   setManualDueTime(null);
                   setManualRecurrence(null);
                 }}
-                className="rounded-md bg-[#F5F5F5] px-2.5 py-1.5 text-left text-[#666666] hover:bg-[#EAEAEA] dark:bg-[#333333] dark:text-[#AAAAAA] dark:hover:bg-[#3D3D3D]"
+                className="rounded-md bg-[#F5F5F5] px-2.5 py-2.5 text-left text-[#666666] hover:bg-[#EAEAEA] sm:py-1.5 dark:bg-[#333333] dark:text-[#AAAAAA] dark:hover:bg-[#3D3D3D]"
               >
                 Nessuna data
               </button>
@@ -331,7 +331,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
                   type="date"
                   value={effectiveDueDate ?? ''}
                   onChange={(e) => setManualDueDate(e.target.value || null)}
-                  className="rounded border border-[#DDDDDD] bg-transparent px-2 py-1 text-xs outline-none dark:border-[#444444]"
+                  className="rounded border border-[#DDDDDD] bg-transparent px-2 py-1.5 text-base outline-none sm:py-1 sm:text-xs dark:border-[#444444]"
                 />
               </label>
               <label className="flex items-center justify-between gap-2">
@@ -346,7 +346,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
                     setManualDueTime(val);
                     if (val && !effectiveDueDate) setManualDueDate(todayISO);
                   }}
-                  className="rounded border border-[#DDDDDD] bg-transparent px-2 py-1 text-xs outline-none dark:border-[#444444]"
+                  className="rounded border border-[#DDDDDD] bg-transparent px-2 py-1.5 text-base outline-none sm:py-1 sm:text-xs dark:border-[#444444]"
                 />
               </label>
               <label className="flex items-center justify-between gap-2">
@@ -364,7 +364,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
                       if (!effectiveDueDate) setManualDueDate(todayISO);
                     }
                   }}
-                  className="rounded border border-[#DDDDDD] bg-white px-2 py-1 text-xs outline-none dark:border-[#444444] dark:bg-[#2A2A2A]"
+                  className="rounded border border-[#DDDDDD] bg-white px-2 py-1.5 text-base outline-none sm:py-1 sm:text-xs dark:border-[#444444] dark:bg-[#2A2A2A]"
                 >
                   <option value="">Mai</option>
                   <option value="daily">Ogni giorno</option>
@@ -378,7 +378,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
               <button
                 type="button"
                 onClick={() => setOpenMenu(null)}
-                className="rounded bg-[#DC4C3E] px-2.5 py-1 text-xs font-medium text-white hover:bg-[#C53727]"
+                className="rounded bg-[#DC4C3E] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#C53727] sm:px-2.5 sm:py-1"
               >
                 Fatto
               </button>
@@ -388,7 +388,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
 
         {/* Popover Priorità */}
         {openMenu === 'priority' && (
-          <div className="absolute top-9 left-20 z-30 w-44 rounded-xl border border-[#E5E5E5] bg-white p-1.5 shadow-xl dark:border-[#3A3A3A] dark:bg-[#2A2A2A]">
+          <div className="mt-2 w-full rounded-xl border border-[#E5E5E5] bg-white p-1.5 shadow-lg sm:absolute sm:top-9 sm:left-20 sm:z-30 sm:mt-0 sm:w-44 sm:shadow-xl dark:border-[#3A3A3A] dark:bg-[#2A2A2A]">
             {([1, 2, 3, 4] as Priority[]).map((p) => (
               <button
                 key={p}
@@ -397,7 +397,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
                   setManualPriority(p);
                   setOpenMenu(null);
                 }}
-                className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs hover:bg-[#F5F5F5] dark:hover:bg-[#333333] ${
+                className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-xs hover:bg-[#F5F5F5] sm:py-1.5 dark:hover:bg-[#333333] ${
                   effectivePriority === p ? 'font-semibold bg-[#F5F5F5] dark:bg-[#333333]' : ''
                 }`}
               >
@@ -410,7 +410,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
 
         {/* Popover Etichette */}
         {openMenu === 'labels' && (
-          <div className="absolute top-9 left-36 z-30 max-h-56 w-52 overflow-y-auto rounded-xl border border-[#E5E5E5] bg-white p-1.5 shadow-xl dark:border-[#3A3A3A] dark:bg-[#2A2A2A]">
+          <div className="mt-2 max-h-56 w-full overflow-y-auto rounded-xl border border-[#E5E5E5] bg-white p-1.5 shadow-lg sm:absolute sm:top-9 sm:left-36 sm:z-30 sm:mt-0 sm:w-52 sm:shadow-xl dark:border-[#3A3A3A] dark:bg-[#2A2A2A]">
             {labels.length === 0 ? (
               <div className="px-2 py-2 text-xs text-[#888888]">
                 Nessuna etichetta creata.
@@ -429,7 +429,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
                           : [...prev, lbl.id]
                       );
                     }}
-                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs hover:bg-[#F5F5F5] dark:hover:bg-[#333333] ${
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2.5 text-xs hover:bg-[#F5F5F5] sm:py-1.5 dark:hover:bg-[#333333] ${
                       selected ? 'font-semibold bg-[#F5F5F5] dark:bg-[#333333]' : ''
                     }`}
                   >
@@ -457,7 +457,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
             <select
               value={effectiveProjectId}
               onChange={(e) => setManualProjectId(e.target.value)}
-              className="bg-transparent text-xs font-medium outline-none dark:bg-[#252525]"
+              className="bg-transparent text-base font-medium outline-none sm:text-xs dark:bg-[#252525]"
               aria-label="Seleziona progetto"
             >
               {projects.map((p) => (
@@ -472,7 +472,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
             <select
               value={sectionId ?? ''}
               onChange={(e) => setSectionId(e.target.value || null)}
-              className="rounded-md bg-transparent px-2 py-1 text-xs text-[#666666] outline-none hover:bg-[#F5F5F5] dark:bg-[#252525] dark:text-[#AAAAAA] dark:hover:bg-[#303030]"
+              className="rounded-md bg-transparent px-2 py-1 text-base text-[#666666] outline-none hover:bg-[#F5F5F5] sm:text-xs dark:bg-[#252525] dark:text-[#AAAAAA] dark:hover:bg-[#303030]"
               aria-label="Seleziona sezione"
             >
               <option value="">Senza sezione</option>
@@ -489,14 +489,14 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
           <button
             type="button"
             onClick={onCancel}
-            className="rounded-md bg-[#F3F3F3] px-3 py-1.5 text-xs font-semibold text-[#444444] hover:bg-[#E7E7E7] dark:bg-[#333333] dark:text-[#CCCCCC] dark:hover:bg-[#3E3E3E]"
+            className="rounded-md bg-[#F3F3F3] px-4 py-2 text-sm font-semibold text-[#444444] hover:bg-[#E7E7E7] sm:px-3 sm:py-1.5 sm:text-xs dark:bg-[#333333] dark:text-[#CCCCCC] dark:hover:bg-[#3E3E3E]"
           >
             Annulla
           </button>
           <button
             type="submit"
             disabled={!rawTitle.trim() || saving}
-            className="rounded-md bg-[#DC4C3E] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#C53727] disabled:cursor-not-allowed disabled:opacity-50"
+            className="rounded-md bg-[#DC4C3E] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#C53727] disabled:cursor-not-allowed disabled:opacity-50 sm:px-3.5 sm:py-1.5 sm:text-xs"
           >
             {submitLabel}
           </button>

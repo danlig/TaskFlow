@@ -22,6 +22,7 @@ import {
 } from '../types/todo';
 import { createTask, updateTask } from '../db/database';
 import { getTodayISO } from '../utils/dateUtils';
+import { BottomSheet } from './BottomSheet';
 import { TaskCheckbox } from './TaskCheckbox';
 
 interface TaskDetailModalProps {
@@ -103,349 +104,347 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   };
 
   return (
-    <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/45 p-3 sm:p-6"
-      onClick={onClose}
+    <BottomSheet
+      isOpen={Boolean(task)}
+      onClose={onClose}
+      maxWidthClass="md:max-w-3xl"
+      desktopAlign="center"
+      panelClassName="bg-white dark:bg-[#1E1E1E]"
     >
-      <div
-        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-[#1E1E1E]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Top bar */}
-        <div className="flex items-center justify-between border-b border-[#EEEEEE] px-5 py-3 dark:border-[#2F2F2F]">
-          <div className="flex items-center gap-2 text-xs text-[#666666] dark:text-[#AAAAAA]">
-            <FolderKanban className="h-4 w-4" style={{ color: project?.color ?? '#246FE0' }} />
-            <span className="font-medium">{project?.name ?? 'Inbox'}</span>
-            {parentTask && (
-              <>
-                <ChevronRight className="h-3.5 w-3.5" />
-                <button
-                  type="button"
-                  onClick={() => onSelectTask(parentTask)}
-                  className="max-w-[180px] truncate hover:text-[#DC4C3E] hover:underline"
-                >
-                  {parentTask.title}
-                </button>
-              </>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                onDeleteTask(task);
-                onClose();
-              }}
-              className="rounded-lg p-1.5 text-[#777777] hover:bg-red-50 hover:text-[#D1453B] dark:hover:bg-red-950/30"
-              title="Elimina attività"
-            >
-              <Trash2 className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg p-1.5 text-[#777777] hover:bg-[#F2F2F2] dark:hover:bg-[#2C2C2C]"
-              aria-label="Chiudi dettaglio"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+      {/* Top bar */}
+      <div className="flex items-center justify-between border-b border-[#EEEEEE] px-5 py-3 dark:border-[#2F2F2F]">
+        <div className="flex min-w-0 items-center gap-2 text-xs text-[#666666] dark:text-[#AAAAAA]">
+          <FolderKanban className="h-4 w-4 shrink-0" style={{ color: project?.color ?? '#246FE0' }} />
+          <span className="truncate font-medium">{project?.name ?? 'Inbox'}</span>
+          {parentTask && (
+            <>
+              <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+              <button
+                type="button"
+                onClick={() => onSelectTask(parentTask)}
+                className="max-w-[160px] truncate hover:text-[#DC4C3E] hover:underline"
+              >
+                {parentTask.title}
+              </button>
+            </>
+          )}
         </div>
 
-        {/* 2-column body */}
-        <div className="grid flex-1 grid-cols-1 overflow-y-auto md:grid-cols-[1fr_250px]">
-          {/* Colonna sinistra: titolo, descrizione, sotto-task */}
-          <div className="p-5">
-            <div className="flex items-start gap-3">
-              <div className="mt-1">
-                <TaskCheckbox
-                  priority={task.priority}
-                  checked={task.isCompleted}
-                  onToggle={() => onToggleComplete(task)}
-                />
-              </div>
-              <div className="min-w-0 flex-1">
-                <input
-                  type="text"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  onBlur={commitTitle}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.currentTarget.blur();
-                    }
-                  }}
-                  className={`w-full bg-transparent text-lg font-semibold outline-none ${
-                    task.isCompleted
-                      ? 'text-[#888888] line-through'
-                      : 'text-[#202020] dark:text-[#EDEDED]'
-                  }`}
-                />
-                <textarea
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                  onBlur={commitDescription}
-                  placeholder="Aggiungi una descrizione o note..."
-                  rows={3}
-                  className="mt-2 w-full resize-y rounded-lg border border-transparent bg-transparent p-1.5 text-sm text-[#444444] placeholder-[#AAAAAA] outline-none focus:border-[#E0E0E0] focus:bg-[#FCFAF8] dark:text-[#CCCCCC] dark:placeholder-[#666666] dark:focus:border-[#3A3A3A] dark:focus:bg-[#262626]"
-                />
-              </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              onDeleteTask(task);
+              onClose();
+            }}
+            className="rounded-lg p-2 text-[#777777] hover:bg-red-50 hover:text-[#D1453B] md:p-1.5 dark:hover:bg-red-950/30"
+            title="Elimina attività"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-2 text-[#777777] hover:bg-[#F2F2F2] md:p-1.5 dark:hover:bg-[#2C2C2C]"
+            aria-label="Chiudi dettaglio"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* 2-column body */}
+      <div className="grid flex-1 grid-cols-1 overflow-y-auto md:grid-cols-[1fr_250px]">
+        {/* Colonna sinistra: titolo, descrizione, sotto-task */}
+        <div className="p-4 sm:p-5">
+          <div className="flex items-start gap-3">
+            <div className="mt-1">
+              <TaskCheckbox
+                priority={task.priority}
+                checked={task.isCompleted}
+                onToggle={() => onToggleComplete(task)}
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <input
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                onBlur={commitTitle}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.currentTarget.blur();
+                  }
+                }}
+                className={`w-full bg-transparent text-lg font-semibold outline-none ${
+                  task.isCompleted
+                    ? 'text-[#888888] line-through'
+                    : 'text-[#202020] dark:text-[#EDEDED]'
+                }`}
+              />
+              <textarea
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                onBlur={commitDescription}
+                placeholder="Aggiungi una descrizione o note..."
+                rows={3}
+                className="mt-2 w-full resize-y rounded-lg border border-transparent bg-transparent p-1.5 text-base text-[#444444] placeholder-[#AAAAAA] outline-none focus:border-[#E0E0E0] focus:bg-[#FCFAF8] sm:text-sm dark:text-[#CCCCCC] dark:placeholder-[#666666] dark:focus:border-[#3A3A3A] dark:focus:bg-[#262626]"
+              />
+            </div>
+          </div>
+
+          {/* Sotto-task */}
+          <div className="mt-6 border-t border-[#EEEEEE] pt-4 dark:border-[#2F2F2F]">
+            <div className="mb-2 flex items-center justify-between">
+              <h3 className="text-xs font-semibold tracking-wide text-[#666666] uppercase dark:text-[#AAAAAA]">
+                Sotto-attività ({subtasks.filter((s) => s.isCompleted).length}/{subtasks.length})
+              </h3>
             </div>
 
-            {/* Sotto-task */}
-            <div className="mt-6 border-t border-[#EEEEEE] pt-4 dark:border-[#2F2F2F]">
-              <div className="mb-2 flex items-center justify-between">
-                <h3 className="text-xs font-semibold tracking-wide text-[#666666] uppercase dark:text-[#AAAAAA]">
-                  Sotto-attività ({subtasks.filter((s) => s.isCompleted).length}/{subtasks.length})
-                </h3>
-              </div>
-
-              <div className="space-y-1">
-                {subtasks.map((sub) => (
-                  <div
-                    key={sub.id}
-                    className="group flex items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-[#F7F7F7] dark:hover:bg-[#262626]"
-                  >
-                    <TaskCheckbox
-                      priority={sub.priority}
-                      checked={sub.isCompleted}
-                      size="sm"
-                      onToggle={() => onToggleComplete(sub)}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => onSelectTask(sub)}
-                      className={`flex-1 truncate text-left text-sm ${
-                        sub.isCompleted
-                          ? 'text-[#888888] line-through'
-                          : 'text-[#202020] dark:text-[#EDEDED]'
-                      }`}
-                    >
-                      {sub.title}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteTask(sub)}
-                      className="rounded p-1 text-[#999999] opacity-0 hover:text-[#D1453B] group-hover:opacity-100"
-                      title="Elimina sotto-attività"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-
-              {addingSubtask ? (
-                <form onSubmit={handleAddSubtask} className="mt-2 flex items-center gap-2">
-                  <input
-                    type="text"
-                    autoFocus
-                    value={newSubtaskTitle}
-                    onChange={(e) => setNewSubtaskTitle(e.target.value)}
-                    placeholder="Titolo sotto-attività..."
-                    className="flex-1 rounded-lg border border-[#DDDDDD] bg-transparent px-3 py-1.5 text-sm outline-none focus:border-[#DC4C3E] dark:border-[#3A3A3A]"
+            <div className="space-y-1">
+              {subtasks.map((sub) => (
+                <div
+                  key={sub.id}
+                  className="group flex items-center gap-2.5 rounded-lg px-2 py-2 hover:bg-[#F7F7F7] sm:py-1.5 dark:hover:bg-[#262626]"
+                >
+                  <TaskCheckbox
+                    priority={sub.priority}
+                    checked={sub.isCompleted}
+                    size="sm"
+                    onToggle={() => onToggleComplete(sub)}
                   />
                   <button
-                    type="submit"
-                    className="rounded-lg bg-[#DC4C3E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#C53727]"
+                    type="button"
+                    onClick={() => onSelectTask(sub)}
+                    className={`flex-1 truncate text-left text-sm ${
+                      sub.isCompleted
+                        ? 'text-[#888888] line-through'
+                        : 'text-[#202020] dark:text-[#EDEDED]'
+                    }`}
                   >
-                    Aggiungi
+                    {sub.title}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setAddingSubtask(false)}
-                    className="rounded-lg px-2.5 py-1.5 text-xs text-[#666666] hover:bg-[#F0F0F0] dark:text-[#AAAAAA] dark:hover:bg-[#303030]"
+                    onClick={() => onDeleteTask(sub)}
+                    className="rounded p-2 text-[#999999] opacity-100 hover:text-[#D1453B] md:p-1 md:opacity-0 md:group-hover:opacity-100"
+                    title="Elimina sotto-attività"
                   >
-                    Chiudi
+                    <Trash2 className="h-3.5 w-3.5" />
                   </button>
-                </form>
-              ) : (
+                </div>
+              ))}
+            </div>
+
+            {addingSubtask ? (
+              <form onSubmit={handleAddSubtask} className="mt-2 flex items-center gap-2">
+                <input
+                  type="text"
+                  autoFocus
+                  value={newSubtaskTitle}
+                  onChange={(e) => setNewSubtaskTitle(e.target.value)}
+                  placeholder="Titolo sotto-attività..."
+                  className="flex-1 rounded-lg border border-[#DDDDDD] bg-transparent px-3 py-2 text-base outline-none focus:border-[#DC4C3E] sm:py-1.5 sm:text-sm dark:border-[#3A3A3A]"
+                />
+                <button
+                  type="submit"
+                  className="rounded-lg bg-[#DC4C3E] px-3 py-2 text-xs font-semibold text-white hover:bg-[#C53727] sm:py-1.5"
+                >
+                  Aggiungi
+                </button>
                 <button
                   type="button"
-                  onClick={() => setAddingSubtask(true)}
-                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-[#666666] hover:bg-[#F5F5F5] hover:text-[#DC4C3E] dark:text-[#AAAAAA] dark:hover:bg-[#2A2A2A]"
+                  onClick={() => setAddingSubtask(false)}
+                  className="rounded-lg px-2.5 py-2 text-xs text-[#666666] hover:bg-[#F0F0F0] sm:py-1.5 dark:text-[#AAAAAA] dark:hover:bg-[#303030]"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  Aggiungi sotto-attività
+                  Chiudi
                 </button>
-              )}
-            </div>
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setAddingSubtask(true)}
+                className="mt-2 inline-flex items-center gap-1.5 rounded-lg px-2 py-2 text-xs font-medium text-[#666666] hover:bg-[#F5F5F5] hover:text-[#DC4C3E] sm:py-1.5 dark:text-[#AAAAAA] dark:hover:bg-[#2A2A2A]"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Aggiungi sotto-attività
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Colonna destra: metadati */}
+        <aside className="space-y-4 border-t border-[#EEEEEE] bg-[#FCFAF8] p-4 text-xs md:border-t-0 md:border-l dark:border-[#2F2F2F] dark:bg-[#262626]">
+          <div>
+            <label className="mb-1 block font-semibold text-[#666666] dark:text-[#AAAAAA]">
+              Progetto
+            </label>
+            <select
+              value={task.projectId}
+              onChange={async (e) => {
+                await updateTask(task.id, { projectId: e.target.value, sectionId: null });
+              }}
+              className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-2.5 text-base outline-none sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
           </div>
 
-          {/* Colonna destra: metadati */}
-          <aside className="space-y-4 border-t border-[#EEEEEE] bg-[#FCFAF8] p-4 text-xs md:border-t-0 md:border-l dark:border-[#2F2F2F] dark:bg-[#262626]">
+          {projectSections.length > 0 && (
             <div>
               <label className="mb-1 block font-semibold text-[#666666] dark:text-[#AAAAAA]">
-                Progetto
+                Sezione
               </label>
               <select
-                value={task.projectId}
+                value={task.sectionId ?? ''}
                 onChange={async (e) => {
-                  await updateTask(task.id, { projectId: e.target.value, sectionId: null });
+                  await updateTask(task.id, { sectionId: e.target.value || null });
                 }}
-                className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-1.5 text-xs outline-none dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+                className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-2.5 text-base outline-none sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
               >
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
+                <option value="">Senza sezione</option>
+                {projectSections.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
                   </option>
                 ))}
               </select>
             </div>
+          )}
 
-            {projectSections.length > 0 && (
-              <div>
-                <label className="mb-1 block font-semibold text-[#666666] dark:text-[#AAAAAA]">
-                  Sezione
-                </label>
-                <select
-                  value={task.sectionId ?? ''}
-                  onChange={async (e) => {
-                    await updateTask(task.id, { sectionId: e.target.value || null });
-                  }}
-                  className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-1.5 text-xs outline-none dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+          <div>
+            <label className="mb-1 flex items-center gap-1.5 font-semibold text-[#666666] dark:text-[#AAAAAA]">
+              <Calendar className="h-3.5 w-3.5" /> Scadenza
+            </label>
+            <input
+              type="date"
+              value={task.dueDate ?? ''}
+              onChange={async (e) => {
+                const val = e.target.value || null;
+                await updateTask(task.id, {
+                  dueDate: val,
+                  dueTime: val ? task.dueTime : null,
+                });
+              }}
+              className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-2.5 text-base outline-none sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 flex items-center gap-1.5 font-semibold text-[#666666] dark:text-[#AAAAAA]">
+              <Clock className="h-3.5 w-3.5" /> Orario (promemoria)
+            </label>
+            <input
+              type="time"
+              value={task.dueTime ?? ''}
+              onChange={async (e) => {
+                const val = e.target.value || null;
+                await updateTask(task.id, {
+                  dueTime: val,
+                  dueDate: val && !task.dueDate ? getTodayISO() : task.dueDate,
+                });
+              }}
+              className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-2.5 text-base outline-none sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 flex items-center gap-1.5 font-semibold text-[#666666] dark:text-[#AAAAAA]">
+              <Repeat className="h-3.5 w-3.5" /> Ricorrenza
+            </label>
+            <select
+              value={task.recurrence?.type ?? ''}
+              onChange={async (e) => {
+                const val = e.target.value as RecurrenceType | '';
+                await updateTask(task.id, {
+                  recurrence: val ? { type: val, interval: 1 } : null,
+                  dueDate: val && !task.dueDate ? getTodayISO() : task.dueDate,
+                });
+              }}
+              className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-2.5 text-base outline-none sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+            >
+              <option value="">Nessuna</option>
+              <option value="daily">Ogni giorno</option>
+              <option value="weekly">Ogni settimana</option>
+              <option value="monthly">Ogni mese</option>
+              <option value="yearly">Ogni anno</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 flex items-center gap-1.5 font-semibold text-[#666666] dark:text-[#AAAAAA]">
+              <Flag className="h-3.5 w-3.5" /> Priorità
+            </label>
+            <div className="grid grid-cols-4 gap-1.5 sm:gap-1">
+              {([1, 2, 3, 4] as Priority[]).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={async () => updateTask(task.id, { priority: p })}
+                  className={`rounded-lg border py-2.5 text-center font-semibold transition-colors sm:py-1.5 ${
+                    task.priority === p
+                      ? 'border-current'
+                      : 'border-[#E0E0E0] bg-white dark:border-[#3A3A3A] dark:bg-[#1E1E1E]'
+                  }`}
+                  style={
+                    task.priority === p
+                      ? {
+                          color: PRIORITY_CONFIG[p].color,
+                          backgroundColor: PRIORITY_CONFIG[p].bgTint,
+                        }
+                      : { color: PRIORITY_CONFIG[p].color }
+                  }
                 >
-                  <option value="">Senza sezione</option>
-                  {projectSections.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
+                  {PRIORITY_CONFIG[p].shortLabel}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 flex items-center gap-1.5 font-semibold text-[#666666] dark:text-[#AAAAAA]">
+              <Tag className="h-3.5 w-3.5" /> Etichette
+            </label>
+            {labels.length === 0 ? (
+              <p className="text-[#888888]">Nessuna etichetta.</p>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {labels.map((lbl) => {
+                  const active = task.labelIds.includes(lbl.id);
+                  return (
+                    <button
+                      key={lbl.id}
+                      type="button"
+                      onClick={async () => {
+                        const next = active
+                          ? task.labelIds.filter((id) => id !== lbl.id)
+                          : [...task.labelIds, lbl.id];
+                        await updateTask(task.id, { labelIds: next });
+                      }}
+                      className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors sm:px-2 sm:py-0.5 sm:text-[11px] ${
+                        active
+                          ? 'border-current'
+                          : 'border-[#DDDDDD] bg-white text-[#666666] dark:border-[#3A3A3A] dark:bg-[#1E1E1E] dark:text-[#AAAAAA]'
+                      }`}
+                      style={
+                        active
+                          ? { color: lbl.color, backgroundColor: `${lbl.color}20` }
+                          : undefined
+                      }
+                    >
+                      @{lbl.name}
+                    </button>
+                  );
+                })}
               </div>
             )}
-
-            <div>
-              <label className="mb-1 flex items-center gap-1.5 font-semibold text-[#666666] dark:text-[#AAAAAA]">
-                <Calendar className="h-3.5 w-3.5" /> Scadenza
-              </label>
-              <input
-                type="date"
-                value={task.dueDate ?? ''}
-                onChange={async (e) => {
-                  const val = e.target.value || null;
-                  await updateTask(task.id, {
-                    dueDate: val,
-                    dueTime: val ? task.dueTime : null,
-                  });
-                }}
-                className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-1.5 text-xs outline-none dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 flex items-center gap-1.5 font-semibold text-[#666666] dark:text-[#AAAAAA]">
-                <Clock className="h-3.5 w-3.5" /> Orario (promemoria)
-              </label>
-              <input
-                type="time"
-                value={task.dueTime ?? ''}
-                onChange={async (e) => {
-                  const val = e.target.value || null;
-                  await updateTask(task.id, {
-                    dueTime: val,
-                    dueDate: val && !task.dueDate ? getTodayISO() : task.dueDate,
-                  });
-                }}
-                className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-1.5 text-xs outline-none dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 flex items-center gap-1.5 font-semibold text-[#666666] dark:text-[#AAAAAA]">
-                <Repeat className="h-3.5 w-3.5" /> Ricorrenza
-              </label>
-              <select
-                value={task.recurrence?.type ?? ''}
-                onChange={async (e) => {
-                  const val = e.target.value as RecurrenceType | '';
-                  await updateTask(task.id, {
-                    recurrence: val ? { type: val, interval: 1 } : null,
-                    dueDate: val && !task.dueDate ? getTodayISO() : task.dueDate,
-                  });
-                }}
-                className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-1.5 text-xs outline-none dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
-              >
-                <option value="">Nessuna</option>
-                <option value="daily">Ogni giorno</option>
-                <option value="weekly">Ogni settimana</option>
-                <option value="monthly">Ogni mese</option>
-                <option value="yearly">Ogni anno</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1 flex items-center gap-1.5 font-semibold text-[#666666] dark:text-[#AAAAAA]">
-                <Flag className="h-3.5 w-3.5" /> Priorità
-              </label>
-              <div className="grid grid-cols-4 gap-1">
-                {([1, 2, 3, 4] as Priority[]).map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={async () => updateTask(task.id, { priority: p })}
-                    className={`rounded-lg border py-1.5 text-center font-semibold transition-colors ${
-                      task.priority === p
-                        ? 'border-current'
-                        : 'border-[#E0E0E0] bg-white dark:border-[#3A3A3A] dark:bg-[#1E1E1E]'
-                    }`}
-                    style={
-                      task.priority === p
-                        ? {
-                            color: PRIORITY_CONFIG[p].color,
-                            backgroundColor: PRIORITY_CONFIG[p].bgTint,
-                          }
-                        : { color: PRIORITY_CONFIG[p].color }
-                    }
-                  >
-                    {PRIORITY_CONFIG[p].shortLabel}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="mb-1.5 flex items-center gap-1.5 font-semibold text-[#666666] dark:text-[#AAAAAA]">
-                <Tag className="h-3.5 w-3.5" /> Etichette
-              </label>
-              {labels.length === 0 ? (
-                <p className="text-[#888888]">Nessuna etichetta.</p>
-              ) : (
-                <div className="flex flex-wrap gap-1.5">
-                  {labels.map((lbl) => {
-                    const active = task.labelIds.includes(lbl.id);
-                    return (
-                      <button
-                        key={lbl.id}
-                        type="button"
-                        onClick={async () => {
-                          const next = active
-                            ? task.labelIds.filter((id) => id !== lbl.id)
-                            : [...task.labelIds, lbl.id];
-                          await updateTask(task.id, { labelIds: next });
-                        }}
-                        className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                          active
-                            ? 'border-current'
-                            : 'border-[#DDDDDD] bg-white text-[#666666] dark:border-[#3A3A3A] dark:bg-[#1E1E1E] dark:text-[#AAAAAA]'
-                        }`}
-                        style={
-                          active
-                            ? { color: lbl.color, backgroundColor: `${lbl.color}20` }
-                            : undefined
-                        }
-                      >
-                        @{lbl.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </aside>
-        </div>
+          </div>
+        </aside>
       </div>
-    </div>
+    </BottomSheet>
   );
 };
