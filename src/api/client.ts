@@ -3,8 +3,13 @@ import type {
   AuthUser,
   Label,
   Project,
+  ProjectCollaborator,
+  ProjectInvite,
+  ProjectPublicLink,
+  PublicProjectPayload,
   SavedFilter,
   Section,
+  ShareRole,
   SyncEntityType,
   Task,
   UserRole,
@@ -32,7 +37,7 @@ export function setApiUnauthorizedHandler(handler: (() => void) | null): void {
 async function apiFetch<T>(
   path: string,
   options: {
-    method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     body?: unknown;
     skipUnauthorizedCallback?: boolean;
   } = {}
@@ -92,6 +97,7 @@ export interface SyncPushItemPayload {
   id: string;
   updatedAt: number;
   deletedAt?: number | null;
+  projectOwnerId?: string;
   data?: Record<string, unknown>;
 }
 
@@ -109,6 +115,12 @@ export interface SyncPullResponse {
   tasks: RemoteTask[];
   labels: RemoteLabel[];
   filters: RemoteFilter[];
+  sharedCounts?: Record<string, number>;
+  shared?: {
+    projects: RemoteProject[];
+    sections: RemoteSection[];
+    tasks: RemoteTask[];
+  };
 }
 
 export interface SyncPushResponse {
@@ -219,6 +231,98 @@ export const api = {
   adminDeleteUser(userId: string): Promise<{ ok: boolean }> {
     return apiFetch<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(userId)}`, {
       method: 'DELETE',
+    });
+  },
+
+  getProjectShares(projectId: string): Promise<{
+    collaborators: ProjectCollaborator[];
+    invites: ProjectInvite[];
+    publicLink: ProjectPublicLink | null;
+  }> {
+    return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/shares`);
+  },
+
+  shareProjectWithUser(
+    projectId: string,
+    username: string,
+    role: ShareRole
+  ): Promise<{ collaborator: ProjectCollaborator }> {
+    return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/shares`, {
+      method: 'POST',
+      body: { username, role },
+    });
+  },
+
+  updateProjectShareRole(
+    projectId: string,
+    targetUserId: string,
+    role: ShareRole
+  ): Promise<{ ok: boolean }> {
+    return apiFetch(
+      `/api/projects/${encodeURIComponent(projectId)}/shares/${encodeURIComponent(targetUserId)}`,
+      {
+        method: 'PATCH',
+        body: { role },
+      }
+    );
+  },
+
+  removeProjectCollaborator(projectId: string, targetUserId: string): Promise<{ ok: boolean }> {
+    return apiFetch(
+      `/api/projects/${encodeURIComponent(projectId)}/shares/${encodeURIComponent(targetUserId)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  leaveSharedProject(projectId: string, ownerId: string): Promise<{ ok: boolean }> {
+    return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/leave`, {
+      method: 'POST',
+      body: { ownerId },
+    });
+  },
+
+  createProjectInvite(projectId: string, role: ShareRole): Promise<{ invite: ProjectInvite }> {
+    return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/invites`, {
+      method: 'POST',
+      body: { role },
+    });
+  },
+
+  revokeProjectInvite(projectId: string, inviteId: string): Promise<{ ok: boolean }> {
+    return apiFetch(
+      `/api/projects/${encodeURIComponent(projectId)}/invites/${encodeURIComponent(inviteId)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  joinProjectInvite(code: string): Promise<{
+    joined: boolean;
+    alreadyOwner?: boolean;
+    projectId: string;
+    projectName: string;
+    ownerUsername?: string;
+    role?: ShareRole;
+  }> {
+    return apiFetch('/api/invites/join', {
+      method: 'POST',
+      body: { code },
+    });
+  },
+
+  setProjectPublicLink(
+    projectId: string,
+    enabled: boolean,
+    regenerate = false
+  ): Promise<{ publicLink: ProjectPublicLink }> {
+    return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/public-link`, {
+      method: 'PUT',
+      body: { enabled, regenerate },
+    });
+  },
+
+  getPublicProject(token: string): Promise<PublicProjectPayload> {
+    return apiFetch(`/api/public/projects/${encodeURIComponent(token)}`, {
+      skipUnauthorizedCallback: true,
     });
   },
 };

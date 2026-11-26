@@ -25,12 +25,14 @@ export interface AdminUserDto extends AuthUserDto {
 }
 
 export type SyncEntityType = 'project' | 'section' | 'task' | 'label' | 'filter';
+export type ShareRole = 'editor' | 'viewer';
 
 export interface SyncPushItem {
   entityType: SyncEntityType;
   id: string;
   updatedAt: number;
   deletedAt?: number | null;
+  projectOwnerId?: string;
   data?: Record<string, unknown>;
 }
 

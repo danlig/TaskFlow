@@ -8,6 +8,9 @@ export interface RecurrenceRule {
   daysOfWeek?: number[]; // 0 = Domenica, 1 = Lunedì ... 6 = Sabato
 }
 
+export type ShareRole = 'editor' | 'viewer';
+export type ProjectRole = 'owner' | ShareRole;
+
 export interface Project {
   id: string;
   name: string;
@@ -19,11 +22,16 @@ export interface Project {
   createdAt: number;
   updatedAt?: number;
   isSample?: boolean;
+  ownerId?: string;
+  ownerUsername?: string;
+  shareRole?: ProjectRole;
+  sharedCount?: number;
 }
 
 export interface Section {
   id: string;
   projectId: string;
+  projectOwnerId?: string;
   name: string;
   order: number;
   collapsed: boolean;
@@ -37,6 +45,7 @@ export interface Task {
   title: string;
   description: string;
   projectId: string;
+  projectOwnerId?: string;
   sectionId: string | null;
   parentId: string | null;
   priority: Priority;
@@ -108,6 +117,40 @@ export interface SyncOutboxEntry {
   entityId: string;
   action: 'upsert' | 'delete';
   updatedAt: number;
+  projectOwnerId?: string;
+}
+
+export interface ProjectCollaborator {
+  userId: string;
+  username: string;
+  role: ShareRole;
+  createdAt: number;
+}
+
+export interface ProjectInvite {
+  id: string;
+  code: string;
+  role: ShareRole;
+  createdAt: number;
+}
+
+export interface ProjectPublicLink {
+  token: string;
+  enabled: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PublicProjectPayload {
+  project: {
+    id: string;
+    name: string;
+    color: string;
+    viewMode: 'list' | 'board';
+    ownerUsername: string;
+  };
+  sections: Section[];
+  tasks: Task[];
 }
 
 export interface SyncMetaState {

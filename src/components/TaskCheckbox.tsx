@@ -7,6 +7,7 @@ interface TaskCheckboxProps {
   checked: boolean;
   onToggle: (e: React.MouseEvent) => void;
   size?: 'sm' | 'md';
+  disabled?: boolean;
 }
 
 export const TaskCheckbox: React.FC<TaskCheckboxProps> = ({
@@ -14,6 +15,7 @@ export const TaskCheckbox: React.FC<TaskCheckboxProps> = ({
   checked,
   onToggle,
   size = 'md',
+  disabled = false,
 }) => {
   const cfg = PRIORITY_CONFIG[priority];
   const hitArea =
@@ -29,12 +31,15 @@ export const TaskCheckbox: React.FC<TaskCheckboxProps> = ({
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={(e) => {
         e.stopPropagation();
-        onToggle(e);
+        if (!disabled) onToggle(e);
       }}
       aria-label={checked ? 'Segna come da fare' : 'Completa attività'}
-      className={`group/chk relative flex shrink-0 items-center justify-center ${hitArea}`}
+      className={`group/chk relative flex shrink-0 items-center justify-center ${hitArea} ${
+        disabled ? 'cursor-default opacity-75' : ''
+      }`}
     >
       <span
         className={`flex items-center justify-center rounded-full border-[1.75px] transition-all duration-150 ${dim} ${

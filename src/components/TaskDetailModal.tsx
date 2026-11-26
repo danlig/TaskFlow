@@ -65,6 +65,9 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   if (!task) return null;
 
   const project = projects.find((p) => p.id === task.projectId);
+  const isReadOnly = project?.shareRole === 'viewer';
+  const isSharedProject = Boolean(project?.shareRole && project.shareRole !== 'owner');
+  const editableProjects = projects.filter((p) => !p.shareRole || p.shareRole === 'owner');
   const parentTask = task.parentId ? allTasks.find((t) => t.id === task.parentId) : undefined;
   const projectSections = sections
     .filter((s) => s.projectId === task.projectId)
@@ -74,6 +77,10 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
     .sort((a, b) => Number(a.isCompleted) - Number(b.isCompleted) || a.order - b.order);
 
   const commitTitle = async () => {
+    if (isReadOnly) {
+      setTitle(task.title);
+      return;
+    }
     const trimmed = title.trim();
     if (trimmed && trimmed !== task.title) {
       await updateTask(task.id, { title: trimmed });
@@ -83,6 +90,10 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   };
 
   const commitDescription = async () => {
+    if (isReadOnly) {
+      setDescription(task.description);
+      return;
+    }
     const trimmed = description.trim();
     if (trimmed !== task.description) {
       await updateTask(task.id, { description: trimmed });
@@ -91,6 +102,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
 
   const handleAddSubtask = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isReadOnly) return;
     const trimmed = newSubtaskTitle.trim();
     if (!trimmed) return;
     await createTask({
@@ -131,17 +143,19 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            onClick={() => {
-              onDeleteTask(task);
-              onClose();
-            }}
-            className="rounded-lg p-2 text-[#777777] hover:bg-red-50 hover:text-[#D1453B] md:p-1.5 dark:hover:bg-red-950/30"
-            title="Elimina attività"
-          >
-            <Trash2 className="h-4 w-4" />
-          </button>
+          {!isReadOnly && (
+            <button
+              type="button"
+              onClick={() => {
+                onDeleteTask(task);
+                onClose();
+              }}
+              className="rounded-lg p-2 text-[#777777] hover:bg-red-50 hover:text-[#D1453B] md:p-1.5 dark:hover:bg-red-950/30"
+              title="Elimina attività"
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -162,12 +176,14 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
               <TaskCheckbox
                 priority={task.priority}
                 checked={task.isCompleted}
+                disabled={isReadOnly}
                 onToggle={() => onToggleComplete(task)}
               />
             </div>
             <div className="min-w-0 flex-1">
               <input
                 type="text"
+                readOnly={isReadOnly}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 onBlur={commitTitle}
@@ -183,10 +199,11 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                 }`}
               />
               <textarea
+                readOnly={isReadOnly}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 onBlur={commitDescription}
-                placeholder="Aggiungi una descrizione o note..."
+                placeholder={isReadOnly ? 'Nessuna descrizione.' : 'Aggiungi una descrizione o note...'}
                 rows={3}
                 className="mt-2 w-full resize-y rounded-lg border border-transparent bg-transparent p-1.5 text-base text-[#444444] placeholder-[#AAAAAA] outline-none focus:border-[#E0E0E0] focus:bg-[#FCFAF8] sm:text-sm dark:text-[#CCCCCC] dark:placeholder-[#666666] dark:focus:border-[#3A3A3A] dark:focus:bg-[#262626]"
               />
@@ -211,6 +228,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                     priority={sub.priority}
                     checked={sub.isCompleted}
                     size="sm"
+                    disabled={isReadOnly}
                     onToggle={() => onToggleComplete(sub)}
                   />
                   <button
@@ -224,19 +242,22 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                   >
                     {sub.title}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => onDeleteTask(sub)}
-                    className="rounded p-2 text-[#999999] opacity-100 hover:text-[#D1453B] md:p-1 md:opacity-0 md:group-hover:opacity-100"
-                    title="Elimina sotto-attività"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  {!isReadOnly && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteTask(sub)}
+                      className="rounded p-2 text-[#999999] opacity-100 hover:text-[#D1453B] md:p-1 md:opacity-0 md:group-hover:opacity-100"
+                      title="Elimina sotto-attività"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
               ))}
             </div>
 
-            {addingSubtask ? (
+            {!isReadOnly &&
+              (addingSubtask ? (
               <form onSubmit={handleAddSubtask} className="mt-2 flex items-center gap-2">
                 <input
                   type="text"
@@ -269,7 +290,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                 <Plus className="h-3.5 w-3.5" />
                 Aggiungi sotto-attività
               </button>
-            )}
+            ))}
           </div>
         </div>
 
@@ -279,19 +300,26 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
             <label className="mb-1 block font-semibold text-[#666666] dark:text-[#AAAAAA]">
               Progetto
             </label>
-            <select
-              value={task.projectId}
-              onChange={async (e) => {
-                await updateTask(task.id, { projectId: e.target.value, sectionId: null });
-              }}
-              className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-2.5 text-base outline-none sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
-            >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+            {isSharedProject ? (
+              <div className="rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-2 text-xs font-medium text-[#555555] dark:border-[#3A3A3A] dark:bg-[#1E1E1E] dark:text-[#CCCCCC]">
+                {project?.name ?? 'Progetto condiviso'} (@{project?.ownerUsername})
+              </div>
+            ) : (
+              <select
+                value={task.projectId}
+                disabled={isReadOnly}
+                onChange={async (e) => {
+                  await updateTask(task.id, { projectId: e.target.value, sectionId: null });
+                }}
+                className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-2.5 text-base outline-none disabled:opacity-60 sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+              >
+                {editableProjects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
           {projectSections.length > 0 && (
@@ -301,10 +329,11 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
               </label>
               <select
                 value={task.sectionId ?? ''}
+                disabled={isReadOnly}
                 onChange={async (e) => {
                   await updateTask(task.id, { sectionId: e.target.value || null });
                 }}
-                className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-2.5 text-base outline-none sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+                className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-2.5 text-base outline-none disabled:opacity-60 sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
               >
                 <option value="">Senza sezione</option>
                 {projectSections.map((s) => (
@@ -322,6 +351,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
             </label>
             <input
               type="date"
+              disabled={isReadOnly}
               value={task.dueDate ?? ''}
               onChange={async (e) => {
                 const val = e.target.value || null;
@@ -330,7 +360,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                   dueTime: val ? task.dueTime : null,
                 });
               }}
-              className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-2.5 text-base outline-none sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+              className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-2.5 text-base outline-none disabled:opacity-60 sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
             />
           </div>
 
@@ -340,6 +370,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
             </label>
             <input
               type="time"
+              disabled={isReadOnly}
               value={task.dueTime ?? ''}
               onChange={async (e) => {
                 const val = e.target.value || null;
@@ -348,7 +379,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                   dueDate: val && !task.dueDate ? getTodayISO() : task.dueDate,
                 });
               }}
-              className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-2.5 text-base outline-none sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+              className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-2.5 text-base outline-none disabled:opacity-60 sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
             />
           </div>
 
@@ -357,6 +388,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
               <Repeat className="h-3.5 w-3.5" /> Ricorrenza
             </label>
             <select
+              disabled={isReadOnly}
               value={task.recurrence?.type ?? ''}
               onChange={async (e) => {
                 const val = e.target.value as RecurrenceType | '';
@@ -365,7 +397,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                   dueDate: val && !task.dueDate ? getTodayISO() : task.dueDate,
                 });
               }}
-              className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-2.5 text-base outline-none sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+              className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-2.5 text-base outline-none disabled:opacity-60 sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
             >
               <option value="">Nessuna</option>
               <option value="daily">Ogni giorno</option>
@@ -384,8 +416,9 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                 <button
                   key={p}
                   type="button"
+                  disabled={isReadOnly}
                   onClick={async () => updateTask(task.id, { priority: p })}
-                  className={`rounded-lg border py-2.5 text-center font-semibold transition-colors sm:py-1.5 ${
+                  className={`rounded-lg border py-2.5 text-center font-semibold transition-colors disabled:cursor-default sm:py-1.5 ${
                     task.priority === p
                       ? 'border-current'
                       : 'border-[#E0E0E0] bg-white dark:border-[#3A3A3A] dark:bg-[#1E1E1E]'
@@ -405,44 +438,46 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
             </div>
           </div>
 
-          <div>
-            <label className="mb-1.5 flex items-center gap-1.5 font-semibold text-[#666666] dark:text-[#AAAAAA]">
-              <Tag className="h-3.5 w-3.5" /> Etichette
-            </label>
-            {labels.length === 0 ? (
-              <p className="text-[#888888]">Nessuna etichetta.</p>
-            ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {labels.map((lbl) => {
-                  const active = task.labelIds.includes(lbl.id);
-                  return (
-                    <button
-                      key={lbl.id}
-                      type="button"
-                      onClick={async () => {
-                        const next = active
-                          ? task.labelIds.filter((id) => id !== lbl.id)
-                          : [...task.labelIds, lbl.id];
-                        await updateTask(task.id, { labelIds: next });
-                      }}
-                      className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors sm:px-2 sm:py-0.5 sm:text-[11px] ${
-                        active
-                          ? 'border-current'
-                          : 'border-[#DDDDDD] bg-white text-[#666666] dark:border-[#3A3A3A] dark:bg-[#1E1E1E] dark:text-[#AAAAAA]'
-                      }`}
-                      style={
-                        active
-                          ? { color: lbl.color, backgroundColor: `${lbl.color}20` }
-                          : undefined
-                      }
-                    >
-                      @{lbl.name}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          {!isSharedProject && (
+            <div>
+              <label className="mb-1.5 flex items-center gap-1.5 font-semibold text-[#666666] dark:text-[#AAAAAA]">
+                <Tag className="h-3.5 w-3.5" /> Etichette
+              </label>
+              {labels.length === 0 ? (
+                <p className="text-[#888888]">Nessuna etichetta.</p>
+              ) : (
+                <div className="flex flex-wrap gap-1.5">
+                  {labels.map((lbl) => {
+                    const active = task.labelIds.includes(lbl.id);
+                    return (
+                      <button
+                        key={lbl.id}
+                        type="button"
+                        onClick={async () => {
+                          const next = active
+                            ? task.labelIds.filter((id) => id !== lbl.id)
+                            : [...task.labelIds, lbl.id];
+                          await updateTask(task.id, { labelIds: next });
+                        }}
+                        className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors sm:px-2 sm:py-0.5 sm:text-[11px] ${
+                          active
+                            ? 'border-current'
+                            : 'border-[#DDDDDD] bg-white text-[#666666] dark:border-[#3A3A3A] dark:bg-[#1E1E1E] dark:text-[#AAAAAA]'
+                        }`}
+                        style={
+                          active
+                            ? { color: lbl.color, backgroundColor: `${lbl.color}20` }
+                            : undefined
+                        }
+                      >
+                        @{lbl.name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </aside>
       </div>
     </BottomSheet>

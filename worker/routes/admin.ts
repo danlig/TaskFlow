@@ -275,6 +275,12 @@ export async function handleAdminRoute(
 
     await env.DB.batch([
       env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?`).bind(targetId),
+      env.DB.prepare(`DELETE FROM project_shares WHERE project_owner_id = ? OR shared_with_user_id = ?`).bind(
+        targetId,
+        targetId
+      ),
+      env.DB.prepare(`DELETE FROM project_invites WHERE project_owner_id = ?`).bind(targetId),
+      env.DB.prepare(`DELETE FROM project_public_links WHERE project_owner_id = ?`).bind(targetId),
       env.DB.prepare(`DELETE FROM user_tasks WHERE user_id = ?`).bind(targetId),
       env.DB.prepare(`DELETE FROM user_sections WHERE user_id = ?`).bind(targetId),
       env.DB.prepare(`DELETE FROM user_projects WHERE user_id = ?`).bind(targetId),

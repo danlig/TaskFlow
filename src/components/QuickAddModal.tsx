@@ -27,6 +27,8 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 }) => {
   if (!isOpen) return null;
 
+  const editableProjects = projects.filter((p) => p.shareRole !== 'viewer');
+
   return (
     <BottomSheet
       isOpen={isOpen}
@@ -51,7 +53,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         </div>
 
         <InlineTaskEditor
-          projects={projects}
+          projects={editableProjects}
           sections={sections}
           labels={labels}
           defaultProjectId={defaultProjectId}

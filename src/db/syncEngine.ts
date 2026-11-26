@@ -1,4 +1,4 @@
-import { api, type SyncPullResponse, type SyncPushItemPayload } from '../api/client';
+import { ApiError, api, type SyncPullResponse, type SyncPushItemPayload } from '../api/client';
 import { INBOX_PROJECT_ID, type Label, type Project, type SavedFilter, type Section, type Task } from '../types/todo';
 import { db } from './database';
 import { clearSampleData, ensureInboxAndSettings } from './seed';
@@ -31,6 +31,7 @@ function serializeSection(s: Section, fallbackNow: number): SyncPushItemPayload 
     entityType: 'section',
     id: s.id,
     updatedAt,
+    projectOwnerId: s.projectOwnerId,
     data: {
       projectId: s.projectId,
       name: s.name,
@@ -47,6 +48,7 @@ function serializeTask(t: Task, fallbackNow: number): SyncPushItemPayload {
     entityType: 'task',
     id: t.id,
     updatedAt,
+    projectOwnerId: t.projectOwnerId,
     data: {
       title: t.title,
       description: t.description,
@@ -57,7 +59,7 @@ function serializeTask(t: Task, fallbackNow: number): SyncPushItemPayload {
       dueDate: t.dueDate,
       dueTime: t.dueTime,
       recurrence: t.recurrence,
-      labelIds: t.labelIds,
+      labelIds: t.projectOwnerId ? [] : t.labelIds,
       isCompleted: t.isCompleted,
       completedAt: t.completedAt,
       order: t.order,
@@ -110,16 +112,17 @@ async function collectAllRealLocalItems(includeDefaultInbox: boolean): Promise<S
   const items: SyncPushItemPayload[] = [];
   for (const p of projects) {
     if (p.isSample) continue;
+    if (p.shareRole && p.shareRole !== 'owner') continue;
     if (p.id === INBOX_PROJECT_ID && !includeDefaultInbox && (p.updatedAt ?? 0) === 0) {
       continue;
     }
     items.push(serializeProject(p, now));
   }
   for (const s of sections) {
-    if (!s.isSample) items.push(serializeSection(s, now));
+    if (!s.isSample && !s.projectOwnerId) items.push(serializeSection(s, now));
   }
   for (const t of tasks) {
-    if (!t.isSample) items.push(serializeTask(t, now));
+    if (!t.isSample && !t.projectOwnerId) items.push(serializeTask(t, now));
   }
   for (const l of labels) {
     if (!l.isSample) items.push(serializeLabel(l, now));
@@ -140,21 +143,13 @@ async function pushInChunks(items: SyncPushItemPayload[]): Promise<void> {
 async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
   const outboxEntries = await db.syncOutbox.toArray();
   const pendingByKey = new Map(outboxEntries.map((e) => [e.key, e]));
+  const sharedCounts = pull.sharedCounts ?? {};
 
   await db.transaction(
     'rw',
     [db.projects, db.sections, db.tasks, db.labels, db.filters],
     async () => {
       if (pull.full) {
-        const keepIfPending = <T extends { id: string }>(
-          keyPrefix: string,
-          remoteIds: Set<string>,
-          localRows: T[]
-        ) =>
-          localRows
-            .filter((row) => !remoteIds.has(row.id) && !pendingByKey.has(`${keyPrefix}:${row.id}`))
-            .map((row) => row.id);
-
         const [localProjs, localSecs, localTasks, localLabels, localFilters] = await Promise.all([
           db.projects.toArray(),
           db.sections.toArray(),
@@ -163,19 +158,33 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
           db.filters.toArray(),
         ]);
 
-        const delProjs = keepIfPending(
-          'project',
-          new Set(pull.projects.map((p) => p.id)),
-          localProjs
-        ).filter((id) => id !== INBOX_PROJECT_ID);
-        const delSecs = keepIfPending('section', new Set(pull.sections.map((s) => s.id)), localSecs);
-        const delTasks = keepIfPending('task', new Set(pull.tasks.map((t) => t.id)), localTasks);
-        const delLabels = keepIfPending('label', new Set(pull.labels.map((l) => l.id)), localLabels);
-        const delFilters = keepIfPending(
-          'filter',
-          new Set(pull.filters.map((f) => f.id)),
-          localFilters
-        );
+        const remoteProjIds = new Set(pull.projects.map((p) => p.id));
+        const remoteSecIds = new Set(pull.sections.map((s) => s.id));
+        const remoteTaskIds = new Set(pull.tasks.map((t) => t.id));
+        const remoteLabelIds = new Set(pull.labels.map((l) => l.id));
+        const remoteFilterIds = new Set(pull.filters.map((f) => f.id));
+
+        const delProjs = localProjs
+          .filter(
+            (p) =>
+              (!p.shareRole || p.shareRole === 'owner') &&
+              p.id !== INBOX_PROJECT_ID &&
+              !remoteProjIds.has(p.id) &&
+              !pendingByKey.has(`project:${p.id}`)
+          )
+          .map((p) => p.id);
+        const delSecs = localSecs
+          .filter((s) => !s.projectOwnerId && !remoteSecIds.has(s.id) && !pendingByKey.has(`section:${s.id}`))
+          .map((s) => s.id);
+        const delTasks = localTasks
+          .filter((t) => !t.projectOwnerId && !remoteTaskIds.has(t.id) && !pendingByKey.has(`task:${t.id}`))
+          .map((t) => t.id);
+        const delLabels = localLabels
+          .filter((l) => !remoteLabelIds.has(l.id) && !pendingByKey.has(`label:${l.id}`))
+          .map((l) => l.id);
+        const delFilters = localFilters
+          .filter((f) => !remoteFilterIds.has(f.id) && !pendingByKey.has(`filter:${f.id}`))
+          .map((f) => f.id);
 
         await Promise.all([
           delProjs.length > 0 ? db.projects.bulkDelete(delProjs) : Promise.resolve(),
@@ -186,6 +195,7 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
         ]);
       }
 
+      // Personal projects
       for (const p of pull.projects) {
         const pending = pendingByKey.get(`project:${p.id}`);
         if (pending && pending.updatedAt > p.updatedAt) continue;
@@ -203,7 +213,20 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
             createdAt: p.createdAt,
             updatedAt: p.updatedAt,
             isSample: false,
+            shareRole: 'owner',
+            sharedCount: sharedCounts[p.id] ?? 0,
           });
+        }
+      }
+
+      // Refresh sharedCount on all owned local projects even on empty delta
+      const currentOwnedProjects = await db.projects
+        .filter((p) => !p.shareRole || p.shareRole === 'owner')
+        .toArray();
+      for (const op of currentOwnedProjects) {
+        const nextCount = sharedCounts[op.id] ?? 0;
+        if ((op.sharedCount ?? 0) !== nextCount || op.shareRole !== 'owner') {
+          await db.projects.update(op.id, { shareRole: 'owner', sharedCount: nextCount });
         }
       }
 
@@ -292,6 +315,99 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
           });
         }
       }
+
+      // Sync shared projects snapshot from other owners
+      if (pull.shared) {
+        const remoteSharedProjs = pull.shared.projects;
+        const remoteSharedSecs = pull.shared.sections;
+        const remoteSharedTasks = pull.shared.tasks;
+
+        const remoteSharedProjIds = new Set(remoteSharedProjs.map((p) => p.id));
+        const remoteSharedSecIds = new Set(remoteSharedSecs.map((s) => s.id));
+        const remoteSharedTaskIds = new Set(remoteSharedTasks.map((t) => t.id));
+
+        const [localSharedProjs, localSharedSecs, localSharedTasks] = await Promise.all([
+          db.projects.filter((p) => Boolean(p.shareRole && p.shareRole !== 'owner')).toArray(),
+          db.sections.filter((s) => Boolean(s.projectOwnerId)).toArray(),
+          db.tasks.filter((t) => Boolean(t.projectOwnerId)).toArray(),
+        ]);
+
+        const staleProjs = localSharedProjs.filter((p) => !remoteSharedProjIds.has(p.id)).map((p) => p.id);
+        const staleSecs = localSharedSecs
+          .filter((s) => !remoteSharedSecIds.has(s.id) && !pendingByKey.has(`section:${s.id}`))
+          .map((s) => s.id);
+        const staleTasks = localSharedTasks
+          .filter((t) => !remoteSharedTaskIds.has(t.id) && !pendingByKey.has(`task:${t.id}`))
+          .map((t) => t.id);
+
+        await Promise.all([
+          staleProjs.length > 0 ? db.projects.bulkDelete(staleProjs) : Promise.resolve(),
+          staleSecs.length > 0 ? db.sections.bulkDelete(staleSecs) : Promise.resolve(),
+          staleTasks.length > 0 ? db.tasks.bulkDelete(staleTasks) : Promise.resolve(),
+        ]);
+
+        for (const sp of remoteSharedProjs) {
+          const existing = await db.projects.get(sp.id);
+          await db.projects.put({
+            id: sp.id,
+            name: sp.name,
+            color: sp.color,
+            isFavorite: sp.isFavorite,
+            isInbox: false,
+            viewMode: existing?.viewMode ?? sp.viewMode,
+            order: sp.order,
+            createdAt: sp.createdAt,
+            updatedAt: sp.updatedAt,
+            isSample: false,
+            ownerId: sp.ownerId,
+            ownerUsername: sp.ownerUsername,
+            shareRole: sp.shareRole,
+          });
+        }
+
+        for (const ss of remoteSharedSecs) {
+          const pending = pendingByKey.get(`section:${ss.id}`);
+          if (pending && pending.updatedAt > ss.updatedAt) continue;
+          await db.sections.put({
+            id: ss.id,
+            projectId: ss.projectId,
+            projectOwnerId: ss.projectOwnerId,
+            name: ss.name,
+            order: ss.order,
+            collapsed: ss.collapsed,
+            createdAt: ss.createdAt,
+            updatedAt: ss.updatedAt,
+            isSample: false,
+          });
+        }
+
+        for (const st of remoteSharedTasks) {
+          const pending = pendingByKey.get(`task:${st.id}`);
+          if (pending && pending.updatedAt > st.updatedAt) continue;
+          const existing = await db.tasks.get(st.id);
+          await db.tasks.put({
+            id: st.id,
+            title: st.title,
+            description: st.description,
+            projectId: st.projectId,
+            projectOwnerId: st.projectOwnerId,
+            sectionId: st.sectionId,
+            parentId: st.parentId,
+            priority: st.priority,
+            dueDate: st.dueDate,
+            dueTime: st.dueTime,
+            recurrence: st.recurrence,
+            labelIds: [],
+            isCompleted: st.isCompleted,
+            completedAt: st.completedAt,
+            order: st.order,
+            notifiedAt: existing?.notifiedAt ?? null,
+            createdAt: st.createdAt,
+            updatedAt: st.updatedAt,
+            isSample: false,
+          });
+        }
+      }
     }
   );
 
@@ -322,7 +438,7 @@ async function doInitialLoginSync(userId: string): Promise<number> {
   }
 
   const deletePayloads: SyncPushItemPayload[] = outboxSnapshot
-    .filter((e) => e.action === 'delete')
+    .filter((e) => e.action === 'delete' && !e.projectOwnerId)
     .map((e) => ({
       entityType: e.entityType,
       id: e.entityId,
@@ -390,18 +506,25 @@ export async function performIncrementalSync(userId: string): Promise<number> {
     const outboxSnapshot = await db.syncOutbox.toArray();
     if (outboxSnapshot.length > 0) {
       const now = Date.now();
-      const payloads: SyncPushItemPayload[] = [];
-      const sentEntries: typeof outboxSnapshot = [];
+      const personalPayloads: SyncPushItemPayload[] = [];
+      const personalEntries: typeof outboxSnapshot = [];
+      const sharedPayloads: SyncPushItemPayload[] = [];
+      const sharedEntries: typeof outboxSnapshot = [];
 
       for (const entry of outboxSnapshot) {
+        const isShared = Boolean(entry.projectOwnerId && entry.projectOwnerId !== userId);
+        const targetPayloads = isShared ? sharedPayloads : personalPayloads;
+        const targetEntries = isShared ? sharedEntries : personalEntries;
+
         if (entry.action === 'delete') {
-          payloads.push({
+          targetPayloads.push({
             entityType: entry.entityType,
             id: entry.entityId,
             updatedAt: entry.updatedAt,
             deletedAt: entry.updatedAt,
+            projectOwnerId: entry.projectOwnerId,
           });
-          sentEntries.push(entry);
+          targetEntries.push(entry);
           continue;
         }
 
@@ -435,23 +558,43 @@ export async function performIncrementalSync(userId: string): Promise<number> {
         }
 
         if (itemPayload) {
-          payloads.push(itemPayload);
+          targetPayloads.push(itemPayload);
         }
-        sentEntries.push(entry);
+        targetEntries.push(entry);
       }
 
-      if (payloads.length > 0) {
-        await pushInChunks(payloads);
+      if (personalPayloads.length > 0) {
+        await pushInChunks(personalPayloads);
       }
 
       await db.transaction('rw', db.syncOutbox, async () => {
-        for (const entry of sentEntries) {
+        for (const entry of personalEntries) {
           const current = await db.syncOutbox.get(entry.key);
           if (current && current.updatedAt === entry.updatedAt && current.action === entry.action) {
             await db.syncOutbox.delete(entry.key);
           }
         }
       });
+
+      if (sharedPayloads.length > 0) {
+        try {
+          await pushInChunks(sharedPayloads);
+        } catch (err) {
+          // If shared permission was revoked while offline, discard rejected shared edits so pull heals state
+          if (!(err instanceof ApiError && err.status === 403)) {
+            throw err;
+          }
+        }
+
+        await db.transaction('rw', db.syncOutbox, async () => {
+          for (const entry of sharedEntries) {
+            const current = await db.syncOutbox.get(entry.key);
+            if (current && current.updatedAt === entry.updatedAt && current.action === entry.action) {
+              await db.syncOutbox.delete(entry.key);
+            }
+          }
+        });
+      }
     }
 
     const pullRes = await api.pullSync(meta.lastCursor);

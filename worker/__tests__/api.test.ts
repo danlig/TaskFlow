@@ -8,7 +8,10 @@ import worker from '../index.ts';
 import type { Env } from '../types.ts';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const MIGRATION_SQL = readFileSync(resolve(__dirname, '../../migrations/0001_init.sql'), 'utf-8');
+const MIGRATION_SQL =
+  readFileSync(resolve(__dirname, '../../migrations/0001_init.sql'), 'utf-8') +
+  '\n' +
+  readFileSync(resolve(__dirname, '../../migrations/0002_project_sharing.sql'), 'utf-8');
 
 class SqliteD1Statement {
   private readonly db: DatabaseSync;
@@ -572,5 +575,343 @@ describe('TaskFlow Worker API', () => {
     expect(fullPull.tasks).toHaveLength(0);
     expect(fullPull.labels).toHaveLength(1);
     expect(fullPull.labels[0].name).toBe('urgente');
+  });
+
+  it('supports direct project sharing, invite codes, public read-only links, and enforces strict anti-IDOR', async () => {
+    const regA = await apiReq(env, '/api/auth/register', {
+      method: 'POST',
+      body: { username: 'alice', password: 'AlicePassword123!' },
+    });
+    const cookieA = extractCookieValue(regA.headers.get('Set-Cookie'));
+    const aliceId = ((await regA.json()) as { user: { id: string } }).user.id;
+
+    await apiReq(env, '/api/auth/register', {
+      method: 'POST',
+      body: { username: 'bob', password: 'BobPassword123!' },
+    });
+    await apiReq(env, '/api/auth/register', {
+      method: 'POST',
+      body: { username: 'carol', password: 'CarolPassword123!' },
+    });
+
+    const allUsers = ((await (await apiReq(env, '/api/admin/users', { cookie: cookieA })).json()) as {
+      users: Array<{ id: string; username: string }>;
+    }).users;
+    const bobId = allUsers.find((u) => u.username === 'bob')!.id;
+    const carolId = allUsers.find((u) => u.username === 'carol')!.id;
+
+    await apiReq(env, `/api/admin/users/${bobId}/approve`, { method: 'POST', cookie: cookieA });
+    await apiReq(env, `/api/admin/users/${carolId}/approve`, { method: 'POST', cookie: cookieA });
+
+    const cookieB = extractCookieValue(
+      (
+        await apiReq(env, '/api/auth/login', {
+          method: 'POST',
+          body: { username: 'bob', password: 'BobPassword123!' },
+        })
+      ).headers.get('Set-Cookie')
+    );
+    const cookieC = extractCookieValue(
+      (
+        await apiReq(env, '/api/auth/login', {
+          method: 'POST',
+          body: { username: 'carol', password: 'CarolPassword123!' },
+        })
+      ).headers.get('Set-Cookie')
+    );
+
+    const now = Date.now();
+    // Alice creates a shared project + a private project + tasks in each
+    await apiReq(env, '/api/sync/push', {
+      method: 'POST',
+      cookie: cookieA,
+      body: {
+        items: [
+          {
+            entityType: 'project',
+            id: 'proj-shared',
+            updatedAt: now,
+            data: { name: 'Team Work', color: '#DC4C3E', isFavorite: false, isInbox: false, viewMode: 'list', order: 1, createdAt: now },
+          },
+          {
+            entityType: 'project',
+            id: 'proj-private',
+            updatedAt: now,
+            data: { name: 'Private', color: '#246FE0', isFavorite: false, isInbox: false, viewMode: 'list', order: 2, createdAt: now },
+          },
+          {
+            entityType: 'task',
+            id: 'task-shared-1',
+            updatedAt: now,
+            data: {
+              title: 'Initial shared task',
+              description: '',
+              projectId: 'proj-shared',
+              sectionId: null,
+              parentId: null,
+              priority: 2,
+              dueDate: null,
+              dueTime: null,
+              recurrence: null,
+              labelIds: [],
+              isCompleted: false,
+              completedAt: null,
+              order: 0,
+              createdAt: now,
+            },
+          },
+          {
+            entityType: 'task',
+            id: 'task-private-1',
+            updatedAt: now,
+            data: {
+              title: 'Secret private task',
+              description: '',
+              projectId: 'proj-private',
+              sectionId: null,
+              parentId: null,
+              priority: 1,
+              dueDate: null,
+              dueTime: null,
+              recurrence: null,
+              labelIds: [],
+              isCompleted: false,
+              completedAt: null,
+              order: 0,
+              createdAt: now,
+            },
+          },
+        ],
+      },
+    });
+
+    // Alice shares proj-shared with Bob as viewer
+    const shareBobRes = await apiReq(env, '/api/projects/proj-shared/shares', {
+      method: 'POST',
+      cookie: cookieA,
+      body: { username: 'bob', role: 'viewer' },
+    });
+    expect(shareBobRes.status).toBe(201);
+
+    // Bob sees shared project & task, NOT Alice's private project/task
+    const pullBob1 = (await (await apiReq(env, '/api/sync?since=0', { cookie: cookieB })).json()) as {
+      shared: { projects: Array<{ id: string; shareRole: string }>; tasks: Array<{ id: string }> };
+    };
+    expect(pullBob1.shared.projects.map((p) => p.id)).toEqual(['proj-shared']);
+    expect(pullBob1.shared.projects[0].shareRole).toBe('viewer');
+    expect(pullBob1.shared.tasks.map((t) => t.id)).toEqual(['task-shared-1']);
+
+    // Viewer Bob CANNOT push edits to proj-shared (403)
+    const bobViewerPush = await apiReq(env, '/api/sync/push', {
+      method: 'POST',
+      cookie: cookieB,
+      body: {
+        items: [
+          {
+            entityType: 'task',
+            id: 'task-bob-illegal',
+            projectOwnerId: aliceId,
+            updatedAt: now + 100,
+            data: {
+              title: 'Illegal write',
+              description: '',
+              projectId: 'proj-shared',
+              sectionId: null,
+              parentId: null,
+              priority: 4,
+              dueDate: null,
+              dueTime: null,
+              recurrence: null,
+              labelIds: [],
+              isCompleted: false,
+              completedAt: null,
+              order: 1,
+              createdAt: now + 100,
+            },
+          },
+        ],
+      },
+    });
+    expect(bobViewerPush.status).toBe(403);
+
+    // Alice upgrades Bob to editor
+    const upgradeBob = await apiReq(env, `/api/projects/proj-shared/shares/${bobId}`, {
+      method: 'PATCH',
+      cookie: cookieA,
+      body: { role: 'editor' },
+    });
+    expect(upgradeBob.status).toBe(200);
+
+    // Editor Bob CAN add a task to proj-shared
+    const bobEditorPush = await apiReq(env, '/api/sync/push', {
+      method: 'POST',
+      cookie: cookieB,
+      body: {
+        items: [
+          {
+            entityType: 'task',
+            id: 'task-bob-1',
+            projectOwnerId: aliceId,
+            updatedAt: now + 200,
+            data: {
+              title: 'Bob contributed task',
+              description: '',
+              projectId: 'proj-shared',
+              sectionId: null,
+              parentId: null,
+              priority: 3,
+              dueDate: null,
+              dueTime: null,
+              recurrence: null,
+              labelIds: [],
+              isCompleted: false,
+              completedAt: null,
+              order: 1,
+              createdAt: now + 200,
+            },
+          },
+        ],
+      },
+    });
+    expect(bobEditorPush.status).toBe(200);
+
+    // Editor Bob CANNOT overwrite or delete Alice's private task (anti-IDOR!)
+    const bobAttackPrivate = await apiReq(env, '/api/sync/push', {
+      method: 'POST',
+      cookie: cookieB,
+      body: {
+        items: [
+          {
+            entityType: 'task',
+            id: 'task-private-1',
+            projectOwnerId: aliceId,
+            updatedAt: now + 300,
+            deletedAt: now + 300,
+          },
+        ],
+      },
+    });
+    expect(bobAttackPrivate.status).toBe(403);
+
+    // Editor Bob CANNOT move Alice's private task into proj-shared
+    const bobStealPrivate = await apiReq(env, '/api/sync/push', {
+      method: 'POST',
+      cookie: cookieB,
+      body: {
+        items: [
+          {
+            entityType: 'task',
+            id: 'task-private-1',
+            projectOwnerId: aliceId,
+            updatedAt: now + 300,
+            data: {
+              title: 'Stolen',
+              description: '',
+              projectId: 'proj-shared',
+              sectionId: null,
+              parentId: null,
+              priority: 1,
+              dueDate: null,
+              dueTime: null,
+              recurrence: null,
+              labelIds: [],
+              isCompleted: false,
+              completedAt: null,
+              order: 2,
+              createdAt: now,
+            },
+          },
+        ],
+      },
+    });
+    expect(bobStealPrivate.status).toBe(403);
+
+    // Alice receives Bob's contributed task and her private task is untouched
+    const pullAlice = (await (await apiReq(env, '/api/sync?since=0', { cookie: cookieA })).json()) as {
+      tasks: Array<{ id: string; title: string }>;
+      sharedCounts: Record<string, number>;
+    };
+    expect(pullAlice.sharedCounts['proj-shared']).toBe(1);
+    expect(pullAlice.tasks.map((t) => t.id).sort()).toEqual([
+      'task-bob-1',
+      'task-private-1',
+      'task-shared-1',
+    ]);
+
+    // Invite code flow: Alice creates an editor invite, Carol joins
+    const invRes = await apiReq(env, '/api/projects/proj-shared/invites', {
+      method: 'POST',
+      cookie: cookieA,
+      body: { role: 'editor' },
+    });
+    expect(invRes.status).toBe(201);
+    const invJson = (await invRes.json()) as { invite: { id: string; code: string } };
+
+    const carolJoin = await apiReq(env, '/api/invites/join', {
+      method: 'POST',
+      cookie: cookieC,
+      body: { code: invJson.invite.code },
+    });
+    expect(carolJoin.status).toBe(200);
+
+    // Revoke invite -> future joins fail with 404
+    await apiReq(env, `/api/projects/proj-shared/invites/${invJson.invite.id}`, {
+      method: 'DELETE',
+      cookie: cookieA,
+    });
+    const badJoin = await apiReq(env, '/api/invites/join', {
+      method: 'POST',
+      cookie: cookieC,
+      body: { code: invJson.invite.code },
+    });
+    expect(badJoin.status).toBe(404);
+
+    // Public read-only link works WITHOUT authentication
+    const pubEnable = await apiReq(env, '/api/projects/proj-shared/public-link', {
+      method: 'PUT',
+      cookie: cookieA,
+      body: { enabled: true },
+    });
+    expect(pubEnable.status).toBe(200);
+    const token1 = ((await pubEnable.json()) as { publicLink: { token: string } }).publicLink.token;
+
+    const pubRead = await apiReq(env, `/api/public/projects/${token1}`);
+    expect(pubRead.status).toBe(200);
+    const pubJson = (await pubRead.json()) as {
+      project: { name: string; ownerUsername: string };
+      tasks: Array<{ id: string }>;
+    };
+    expect(pubJson.project.name).toBe('Team Work');
+    expect(pubJson.project.ownerUsername).toBe('alice');
+    expect(pubJson.tasks.map((t) => t.id).sort()).toEqual(['task-bob-1', 'task-shared-1']);
+
+    // Regenerating public link invalidates old token; disabling hides it
+    const pubRegen = await apiReq(env, '/api/projects/proj-shared/public-link', {
+      method: 'PUT',
+      cookie: cookieA,
+      body: { enabled: true, regenerate: true },
+    });
+    const token2 = ((await pubRegen.json()) as { publicLink: { token: string } }).publicLink.token;
+    expect(token2).not.toBe(token1);
+    expect((await apiReq(env, `/api/public/projects/${token1}`)).status).toBe(404);
+    expect((await apiReq(env, `/api/public/projects/${token2}`)).status).toBe(200);
+
+    await apiReq(env, '/api/projects/proj-shared/public-link', {
+      method: 'PUT',
+      cookie: cookieA,
+      body: { enabled: false },
+    });
+    expect((await apiReq(env, `/api/public/projects/${token2}`)).status).toBe(404);
+
+    // Carol leaves project -> no longer sees it
+    await apiReq(env, '/api/projects/proj-shared/leave', {
+      method: 'POST',
+      cookie: cookieC,
+      body: { ownerId: aliceId },
+    });
+    const pullCarolAfterLeave = (await (await apiReq(env, '/api/sync?since=0', { cookie: cookieC })).json()) as {
+      shared: { projects: unknown[] };
+    };
+    expect(pullCarolAfterLeave.shared.projects).toHaveLength(0);
   });
 });

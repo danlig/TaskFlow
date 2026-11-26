@@ -21,6 +21,7 @@ interface TaskItemProps {
   labels: Label[];
   subtaskStats?: { total: number; completed: number };
   showProjectBadge?: boolean;
+  readOnly?: boolean;
   draggableHandleProps?: Record<string, unknown>;
   onToggleComplete: (task: Task) => void;
   onOpenDetail: (task: Task) => void;
@@ -34,12 +35,14 @@ export const TaskItem: React.FC<TaskItemProps> = ({
   labels,
   subtaskStats,
   showProjectBadge = false,
+  readOnly = false,
   draggableHandleProps,
   onToggleComplete,
   onOpenDetail,
   onEditInline,
   onDelete,
 }) => {
+  const isReadOnly = Boolean(readOnly || project?.shareRole === 'viewer');
   const dateInfo = formatDueDateLabel(task.dueDate, task.dueTime);
   const dateToneClass =
     dateInfo.tone === 'overdue'
@@ -63,7 +66,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
   const suppressClickUntilRef = useRef(0);
 
   const handleTouchStart = (e: React.TouchEvent) => {
-    if (e.touches.length !== 1) return;
+    if (isReadOnly || e.touches.length !== 1) return;
     const t = e.touches[0];
     swipeRef.current = {
       startX: t.clientX,
@@ -165,7 +168,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
           offsetX !== 0 ? 'bg-white dark:bg-[#1E1E1E]' : ''
         }`}
       >
-        {draggableHandleProps && (
+        {draggableHandleProps && !isReadOnly && (
           <button
             type="button"
             {...draggableHandleProps}
@@ -181,6 +184,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
           <TaskCheckbox
             priority={task.priority}
             checked={task.isCompleted}
+            disabled={isReadOnly}
             onToggle={() => onToggleComplete(task)}
           />
         </div>
@@ -259,32 +263,34 @@ export const TaskItem: React.FC<TaskItemProps> = ({
       </div>
 
       {/* Azioni rapide desktop su hover (nascoste su mobile: si usa tap o swipe) */}
-      <div className="hidden shrink-0 items-center gap-1 transition-opacity sm:flex sm:opacity-0 sm:group-hover:opacity-100">
-        {onEditInline && (
+      {!isReadOnly && (
+        <div className="hidden shrink-0 items-center gap-1 transition-opacity sm:flex sm:opacity-0 sm:group-hover:opacity-100">
+          {onEditInline && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onEditInline(task);
+              }}
+              className="rounded p-1.5 text-[#777777] hover:bg-[#EAEAEA] hover:text-[#202020] dark:text-[#999999] dark:hover:bg-[#333333] dark:hover:text-white"
+              title="Modifica attività"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              onEditInline(task);
+              onDelete(task);
             }}
-            className="rounded p-1.5 text-[#777777] hover:bg-[#EAEAEA] hover:text-[#202020] dark:text-[#999999] dark:hover:bg-[#333333] dark:hover:text-white"
-            title="Modifica attività"
+            className="rounded p-1.5 text-[#777777] hover:bg-red-50 hover:text-[#D1453B] dark:text-[#999999] dark:hover:bg-red-950/40 dark:hover:text-[#FF7A6E]"
+            title="Elimina attività"
           >
-            <Pencil className="h-3.5 w-3.5" />
+            <Trash2 className="h-3.5 w-3.5" />
           </button>
-        )}
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onDelete(task);
-          }}
-          className="rounded p-1.5 text-[#777777] hover:bg-red-50 hover:text-[#D1453B] dark:text-[#999999] dark:hover:bg-red-950/40 dark:hover:text-[#FF7A6E]"
-          title="Elimina attività"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-        </button>
-      </div>
+        </div>
+      )}
       </div>
     </div>
   );

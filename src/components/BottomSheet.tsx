@@ -40,7 +40,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
       onClick={onClose}
     >
       <div
-        className={`flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-white pb-[env(safe-area-inset-bottom)] shadow-2xl animate-sheet-up md:max-h-[90vh] md:rounded-2xl md:pb-0 md:animate-none dark:bg-[#252525] ${maxWidthClass} ${panelClassName}`}
+        className={`flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl animate-sheet-up md:max-h-[90vh] md:rounded-2xl md:animate-none dark:bg-[#252525] ${maxWidthClass} ${panelClassName}`}
         style={
           dragY > 0
             ? {
@@ -82,6 +82,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
           <span className="h-1 w-10 rounded-full bg-[#D0D0D0] dark:bg-[#555555]" />
         </div>
         {children}
+        <div className="h-[env(safe-area-inset-bottom)] shrink-0 md:hidden" />
       </div>
     </div>
   );

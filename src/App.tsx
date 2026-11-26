@@ -7,6 +7,7 @@ import {
   db,
   deleteProjectCascade,
   deleteTaskWithSubtasks,
+  removeSharedProjectLocally,
   rescheduleOverdueToToday,
   restoreTaskDueDates,
   restoreTasks,
@@ -15,6 +16,7 @@ import {
   updateProject,
   updateTask,
 } from './db/database';
+import { api } from './api/client';
 import { clearSampleData, ensureInitialized } from './db/seed';
 import { AuthSyncProvider, useAuthSync } from './context/AuthSyncContext';
 import { useToast, ToastProvider } from './context/ToastContext';
@@ -30,12 +32,15 @@ import { AdminModal } from './components/AdminModal';
 import { CompletedView } from './components/CompletedView';
 import { FiltersLabelsView } from './components/FiltersLabelsView';
 import { InboxView } from './components/InboxView';
+import { JoinProjectModal } from './components/JoinProjectModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { ProjectModal } from './components/ProjectModal';
 import { ProjectView } from './components/ProjectView';
+import { PublicProjectView } from './components/PublicProjectView';
 import { QuickAddModal } from './components/QuickAddModal';
 import { SearchModal } from './components/SearchModal';
 import { SettingsModal } from './components/SettingsModal';
+import { ShareProjectModal } from './components/ShareProjectModal';
 import { Sidebar } from './components/Sidebar';
 import { TaskDetailModal } from './components/TaskDetailModal';
 import { TodayView } from './components/TodayView';
@@ -43,10 +48,21 @@ import { UpcomingView } from './components/UpcomingView';
 
 const MainShell: React.FC = () => {
   const { showToast } = useToast();
-  const { user } = useAuthSync();
+  const { user, authLoading, syncNow } = useAuthSync();
   const { theme, cycleTheme } = useTheme();
   const { canInstall, promptInstall } = usePwaInstall();
   useTaskNotifications();
+
+  const [publicShareToken, setPublicShareToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('share')?.trim() || null;
+  });
+  const [pendingInviteCode, setPendingInviteCode] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    return params.get('invite')?.trim().toUpperCase() || null;
+  });
 
   const [ready, setReady] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 768);
@@ -57,6 +73,8 @@ const MainShell: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [joinProjectOpen, setJoinProjectOpen] = useState(false);
+  const [shareProjectId, setShareProjectId] = useState<string | null>(null);
   const [projectModalOpen, setProjectModalOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
@@ -71,6 +89,42 @@ const MainShell: React.FC = () => {
     }
   }, [user?.id, user?.mustChangePassword]);
 
+  // Handle ?invite=CODE URL parameter automatically
+  useEffect(() => {
+    if (!pendingInviteCode || authLoading) return;
+
+    if (typeof window !== 'undefined' && window.location.search.includes('invite=')) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('invite');
+      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+    }
+
+    if (!user) {
+      setAccountOpen(true);
+      showToast({ message: 'Accedi o registrati per unirti al progetto condiviso' });
+      return;
+    }
+
+    const code = pendingInviteCode;
+    setPendingInviteCode(null);
+    void (async () => {
+      try {
+        const res = await api.joinProjectInvite(code);
+        await syncNow();
+        setActiveView({ type: 'project', projectId: res.projectId });
+        showToast({
+          message: res.alreadyOwner
+            ? `Sei già il proprietario di “${res.projectName}”`
+            : `Ti sei unito a “${res.projectName}”`,
+        });
+      } catch (err) {
+        showToast({
+          message: err instanceof Error ? err.message : 'Codice invito non valido o scaduto',
+        });
+      }
+    })();
+  }, [authLoading, pendingInviteCode, showToast, syncNow, user]);
+
   const projects = useLiveQuery(() => db.projects.orderBy('order').toArray(), []) ?? [];
   const sections = useLiveQuery(() => db.sections.orderBy('order').toArray(), []) ?? [];
   const tasks = useLiveQuery(() => db.tasks.toArray(), []) ?? [];
@@ -81,6 +135,11 @@ const MainShell: React.FC = () => {
   const detailTask = useMemo(
     () => (detailTaskId ? tasks.find((t) => t.id === detailTaskId) ?? null : null),
     [detailTaskId, tasks]
+  );
+
+  const shareProject = useMemo(
+    () => (shareProjectId ? projects.find((p) => p.id === shareProjectId) ?? null : null),
+    [shareProjectId, projects]
   );
 
   const subtaskStatsByParent = useMemo(() => {
@@ -127,6 +186,8 @@ const MainShell: React.FC = () => {
     setSettingsOpen(false);
     setAccountOpen(false);
     setAdminOpen(false);
+    setJoinProjectOpen(false);
+    setShareProjectId(null);
     setProjectModalOpen(false);
     setDetailTaskId(null);
   }, []);
@@ -203,9 +264,31 @@ const MainShell: React.FC = () => {
     });
   };
 
-  const defaultQuickAddProjectId =
-    activeView.type === 'project' ? activeView.projectId : INBOX_PROJECT_ID;
+  const defaultQuickAddProjectId = useMemo(() => {
+    if (activeView.type === 'project') {
+      const p = projects.find((pr) => pr.id === activeView.projectId);
+      if (p && p.shareRole !== 'viewer') return p.id;
+    }
+    return INBOX_PROJECT_ID;
+  }, [activeView, projects]);
   const defaultQuickAddDueDate = activeView.type === 'today' ? getTodayISO() : null;
+
+  const handleLeaveSharedProject = async (proj: Project) => {
+    if (!proj.ownerId) return;
+    if (!window.confirm(`Lasciare il progetto condiviso "${proj.name}"?`)) return;
+    try {
+      await api.leaveSharedProject(proj.id, proj.ownerId);
+      await removeSharedProjectLocally(proj.id);
+      if (activeView.type === 'project' && activeView.projectId === proj.id) {
+        setActiveView({ type: 'today' });
+      }
+      showToast({ message: `Hai lasciato "${proj.name}"` });
+    } catch (err) {
+      showToast({
+        message: err instanceof Error ? err.message : 'Errore nel lasciare il progetto',
+      });
+    }
+  };
 
   const mobileHeader = useMemo(() => {
     switch (activeView.type) {
@@ -233,6 +316,22 @@ const MainShell: React.FC = () => {
       }
     }
   }, [activeView, projects, filters, labels]);
+
+  if (publicShareToken) {
+    return (
+      <PublicProjectView
+        token={publicShareToken}
+        onExit={() => {
+          setPublicShareToken(null);
+          if (typeof window !== 'undefined' && window.location.search.includes('share=')) {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('share');
+            window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+          }
+        }}
+      />
+    );
+  }
 
   if (!ready) {
     return (
@@ -366,6 +465,9 @@ const MainShell: React.FC = () => {
             sections={sections}
             labels={labels}
             subtaskStatsByParent={subtaskStatsByParent}
+            canShare={Boolean(user)}
+            onShareProject={(p) => setShareProjectId(p.id)}
+            onLeaveProject={(p) => void handleLeaveSharedProject(p)}
             onCreateTask={handleCreateTask}
             onUpdateTask={handleUpdateTask}
             onToggleComplete={handleToggleComplete}
@@ -383,6 +485,8 @@ const MainShell: React.FC = () => {
     settingsOpen ||
     accountOpen ||
     adminOpen ||
+    joinProjectOpen ||
+    Boolean(shareProjectId) ||
     projectModalOpen ||
     Boolean(detailTaskId);
 
@@ -419,6 +523,9 @@ const MainShell: React.FC = () => {
         onToggleFavoriteProject={async (proj) => {
           await updateProject(proj.id, { isFavorite: !proj.isFavorite });
         }}
+        onShareProject={(proj) => setShareProjectId(proj.id)}
+        onLeaveProject={(proj) => void handleLeaveSharedProject(proj)}
+        onOpenJoinProject={() => setJoinProjectOpen(true)}
         projects={projects}
         labels={labels}
         filters={filters}
@@ -571,6 +678,18 @@ const MainShell: React.FC = () => {
       <AdminModal
         isOpen={adminOpen}
         onClose={() => setAdminOpen(false)}
+      />
+
+      <ShareProjectModal
+        project={shareProject}
+        onClose={() => setShareProjectId(null)}
+        onSharesChanged={() => void syncNow()}
+      />
+
+      <JoinProjectModal
+        isOpen={joinProjectOpen}
+        onClose={() => setJoinProjectOpen(false)}
+        onJoined={(projectId) => setActiveView({ type: 'project', projectId })}
       />
     </div>
   );

@@ -7,9 +7,11 @@ import {
   Cloud,
   CloudOff,
   Download,
+  Eye,
   Filter,
   Hash,
   Inbox,
+  LogOut,
   Moon,
   MoreHorizontal,
   PanelLeftClose,
@@ -23,7 +25,9 @@ import {
   Star,
   Sun,
   Tag,
+  Ticket,
   Trash2,
+  Users,
 } from 'lucide-react';
 import { useAuthSync } from '../context/AuthSyncContext';
 import type { AppSettings, Label, Project, SavedFilter, ViewSelection } from '../types/todo';
@@ -43,6 +47,9 @@ interface SidebarProps {
   onEditProject: (project: Project) => void;
   onDeleteProject: (project: Project) => void;
   onToggleFavoriteProject: (project: Project) => void;
+  onShareProject: (project: Project) => void;
+  onLeaveProject: (project: Project) => void;
+  onOpenJoinProject: () => void;
   projects: Project[];
   labels: Label[];
   filters: SavedFilter[];
@@ -75,6 +82,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onEditProject,
   onDeleteProject,
   onToggleFavoriteProject,
+  onShareProject,
+  onLeaveProject,
+  onOpenJoinProject,
   projects,
   labels,
   filters,
@@ -93,8 +103,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const userProjects = projects
     .filter((p) => !p.isInbox)
     .sort((a, b) => a.order - b.order);
+  const ownedProjects = userProjects.filter((p) => !p.shareRole || p.shareRole === 'owner');
+  const sharedProjects = userProjects.filter((p) => p.shareRole && p.shareRole !== 'owner');
 
-  const favoriteProjects = userProjects.filter((p) => p.isFavorite);
+  const favoriteProjects = ownedProjects.filter((p) => p.isFavorite);
   const favoriteLabels = labels.filter((l) => l.isFavorite);
   const favoriteFilters = filters.filter((f) => f.isFavorite);
   const hasFavorites =
@@ -409,7 +421,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </div>
 
             <div className="space-y-0.5">
-              {userProjects.length === 0 ? (
+              {ownedProjects.length === 0 ? (
                 <button
                   type="button"
                   onClick={() => runActionAndCloseMobile(onCreateProject)}
@@ -419,7 +431,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   Crea il tuo primo progetto
                 </button>
               ) : (
-                userProjects.map((proj) => {
+                ownedProjects.map((proj) => {
                   const active = isNavActive({ type: 'project', projectId: proj.id });
                   return (
                     <div key={proj.id} className="relative">
@@ -431,6 +443,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         <span className="flex min-w-0 items-center gap-2.5">
                           <Hash className="h-4 w-4 shrink-0" style={{ color: proj.color }} />
                           <span className="truncate">{proj.name}</span>
+                          {(proj.sharedCount ?? 0) > 0 && (
+                            <Users className="h-3 w-3 shrink-0 text-[#888888]" />
+                          )}
                         </span>
                         <span className="flex items-center gap-1">
                           {(counts.byProject[proj.id] ?? 0) > 0 && (
@@ -462,6 +477,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             className="absolute top-10 right-2 z-30 w-48 rounded-xl border border-[#E5E5E5] bg-white p-1.5 text-xs shadow-xl md:top-9 md:w-44 dark:border-[#3A3A3A] dark:bg-[#2A2A2A]"
                             onMouseLeave={() => setMenuProjectId(null)}
                           >
+                            {user && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMenuProjectId(null);
+                                  runActionAndCloseMobile(() => onShareProject(proj));
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 hover:bg-[#F5F5F5] md:py-1.5 dark:hover:bg-[#333333]"
+                              >
+                                <Users className="h-3.5 w-3.5 text-[#DC4C3E]" />
+                                Condividi progetto
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => {
@@ -504,6 +532,112 @@ export const Sidebar: React.FC<SidebarProps> = ({
               )}
             </div>
           </div>
+
+          {/* Condivisi con me */}
+          {(user || sharedProjects.length > 0) && (
+            <div>
+              <div className="mb-1 flex items-center justify-between px-2.5">
+                <span className="text-xs font-semibold text-[#666666] dark:text-[#999999]">
+                  Condivisi con me
+                </span>
+                {user && (
+                  <button
+                    type="button"
+                    onClick={() => runActionAndCloseMobile(onOpenJoinProject)}
+                    title="Unisciti con codice invito"
+                    className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-[#666666] hover:bg-[#EAE6E0] hover:text-[#202020] dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
+                  >
+                    <Ticket className="h-3 w-3" />
+                    Unisciti
+                  </button>
+                )}
+              </div>
+
+              <div className="space-y-0.5">
+                {sharedProjects.length === 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => runActionAndCloseMobile(onOpenJoinProject)}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs text-[#777777] hover:bg-[#F2EFEA] dark:text-[#999999] dark:hover:bg-[#303030]"
+                  >
+                    <Ticket className="h-3.5 w-3.5" />
+                    Inserisci un codice invito
+                  </button>
+                ) : (
+                  sharedProjects.map((proj) => {
+                    const active = isNavActive({ type: 'project', projectId: proj.id });
+                    return (
+                      <div key={proj.id} className="relative">
+                        <button
+                          type="button"
+                          onClick={() => selectAndClose({ type: 'project', projectId: proj.id })}
+                          className={navBtnClass(active)}
+                        >
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            <Hash className="h-4 w-4 shrink-0" style={{ color: proj.color }} />
+                            <span className="min-w-0 truncate">
+                              <span className="block truncate">{proj.name}</span>
+                              {proj.ownerUsername && (
+                                <span className="block truncate text-[10px] font-normal text-[#888888]">
+                                  @{proj.ownerUsername}
+                                </span>
+                              )}
+                            </span>
+                          </span>
+                          <span className="flex items-center gap-1">
+                            {proj.shareRole === 'viewer' && (
+                              <Eye className="h-3 w-3 text-[#888888]" />
+                            )}
+                            {(counts.byProject[proj.id] ?? 0) > 0 && (
+                              <span className="text-xs text-[#777777] md:group-hover:hidden">
+                                {counts.byProject[proj.id]}
+                              </span>
+                            )}
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setMenuProjectId(menuProjectId === proj.id ? null : proj.id);
+                              }}
+                              className="inline-flex rounded p-1.5 text-[#777777] hover:bg-black/10 md:hidden md:p-0.5 md:group-hover:inline-flex dark:hover:bg-white/10"
+                            >
+                              <MoreHorizontal className="h-4 w-4" />
+                            </span>
+                          </span>
+                        </button>
+
+                        {menuProjectId === proj.id && (
+                          <>
+                            <div
+                              className="fixed inset-0 z-20"
+                              onClick={() => setMenuProjectId(null)}
+                            />
+                            <div
+                              className="absolute top-10 right-2 z-30 w-44 rounded-xl border border-[#E5E5E5] bg-white p-1.5 text-xs shadow-xl md:top-9 dark:border-[#3A3A3A] dark:bg-[#2A2A2A]"
+                              onMouseLeave={() => setMenuProjectId(null)}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMenuProjectId(null);
+                                  void onLeaveProject(proj);
+                                }}
+                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-[#D1453B] hover:bg-red-50 md:py-1.5 dark:hover:bg-red-950/30"
+                              >
+                                <LogOut className="h-3.5 w-3.5" />
+                                Lascia progetto
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
         </nav>
 
         {/* Footer: Dati di esempio + Installa PWA */}

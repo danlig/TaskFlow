@@ -5,7 +5,7 @@ import {
   readJsonBody,
   withRefreshedCookie,
 } from '../security.ts';
-import type { Env, SyncEntityType, SyncPushItem } from '../types.ts';
+import type { Env, ShareRole, SyncEntityType, SyncPushItem } from '../types.ts';
 
 const SYNC_BODY_MAX_BYTES = 2 * 1024 * 1024;
 const MAX_PUSH_ITEMS = 500;
@@ -448,29 +448,143 @@ export async function handleSyncRoute(
     const filterClause = isFull ? 'deleted_at IS NULL' : 'sync_seq > ?';
     const bindParams = isFull ? [userId] : [userId, since];
 
-    const [projRes, secRes, taskRes, lblRes, fltRes] = await env.DB.batch([
-      env.DB.prepare(
-        `SELECT id, name, color, is_favorite, is_inbox, view_mode, sort_order, created_at, updated_at, deleted_at
-         FROM user_projects WHERE user_id = ? AND ${filterClause}`
-      ).bind(...bindParams),
-      env.DB.prepare(
-        `SELECT id, project_id, name, sort_order, collapsed, created_at, updated_at, deleted_at
-         FROM user_sections WHERE user_id = ? AND ${filterClause}`
-      ).bind(...bindParams),
-      env.DB.prepare(
-        `SELECT id, title, description, project_id, section_id, parent_id, priority, due_date, due_time,
-                recurrence_json, label_ids_json, is_completed, completed_at, sort_order, created_at, updated_at, deleted_at
-         FROM user_tasks WHERE user_id = ? AND ${filterClause}`
-      ).bind(...bindParams),
-      env.DB.prepare(
-        `SELECT id, name, color, is_favorite, sort_order, updated_at, deleted_at
-         FROM user_labels WHERE user_id = ? AND ${filterClause}`
-      ).bind(...bindParams),
-      env.DB.prepare(
-        `SELECT id, name, query, color, is_favorite, sort_order, updated_at, deleted_at
-         FROM user_filters WHERE user_id = ? AND ${filterClause}`
-      ).bind(...bindParams),
-    ]);
+    const [projRes, secRes, taskRes, lblRes, fltRes, sharedCountsRes, sharedProjRes, sharedSecRes, sharedTaskRes] =
+      await env.DB.batch([
+        env.DB.prepare(
+          `SELECT id, name, color, is_favorite, is_inbox, view_mode, sort_order, created_at, updated_at, deleted_at
+           FROM user_projects WHERE user_id = ? AND ${filterClause}`
+        ).bind(...bindParams),
+        env.DB.prepare(
+          `SELECT id, project_id, name, sort_order, collapsed, created_at, updated_at, deleted_at
+           FROM user_sections WHERE user_id = ? AND ${filterClause}`
+        ).bind(...bindParams),
+        env.DB.prepare(
+          `SELECT id, title, description, project_id, section_id, parent_id, priority, due_date, due_time,
+                  recurrence_json, label_ids_json, is_completed, completed_at, sort_order, created_at, updated_at, deleted_at
+           FROM user_tasks WHERE user_id = ? AND ${filterClause}`
+        ).bind(...bindParams),
+        env.DB.prepare(
+          `SELECT id, name, color, is_favorite, sort_order, updated_at, deleted_at
+           FROM user_labels WHERE user_id = ? AND ${filterClause}`
+        ).bind(...bindParams),
+        env.DB.prepare(
+          `SELECT id, name, query, color, is_favorite, sort_order, updated_at, deleted_at
+           FROM user_filters WHERE user_id = ? AND ${filterClause}`
+        ).bind(...bindParams),
+        env.DB.prepare(
+          `SELECT ps.project_id, COUNT(*) AS cnt
+           FROM project_shares ps
+           INNER JOIN users u ON u.id = ps.shared_with_user_id
+           WHERE ps.project_owner_id = ? AND u.status = 'active'
+           GROUP BY ps.project_id`
+        ).bind(userId),
+        env.DB.prepare(
+          `SELECT p.user_id AS owner_id, u.username AS owner_username, ps.role AS share_role,
+                  p.id, p.name, p.color, p.is_favorite, p.is_inbox, p.view_mode, p.sort_order, p.created_at, p.updated_at
+           FROM project_shares ps
+           INNER JOIN user_projects p
+             ON p.user_id = ps.project_owner_id AND p.id = ps.project_id
+           INNER JOIN users u
+             ON u.id = ps.project_owner_id
+           WHERE ps.shared_with_user_id = ? AND p.deleted_at IS NULL AND p.is_inbox = 0 AND u.status = 'active'`
+        ).bind(userId),
+        env.DB.prepare(
+          `SELECT s.user_id AS project_owner_id, s.id, s.project_id, s.name, s.sort_order, s.collapsed, s.created_at, s.updated_at
+           FROM project_shares ps
+           INNER JOIN user_projects p
+             ON p.user_id = ps.project_owner_id AND p.id = ps.project_id
+           INNER JOIN users u
+             ON u.id = ps.project_owner_id
+           INNER JOIN user_sections s
+             ON s.user_id = ps.project_owner_id AND s.project_id = ps.project_id
+           WHERE ps.shared_with_user_id = ? AND p.deleted_at IS NULL AND p.is_inbox = 0 AND u.status = 'active' AND s.deleted_at IS NULL`
+        ).bind(userId),
+        env.DB.prepare(
+          `SELECT t.user_id AS project_owner_id, t.id, t.title, t.description, t.project_id, t.section_id, t.parent_id,
+                  t.priority, t.due_date, t.due_time, t.recurrence_json, t.label_ids_json,
+                  t.is_completed, t.completed_at, t.sort_order, t.created_at, t.updated_at
+           FROM project_shares ps
+           INNER JOIN user_projects p
+             ON p.user_id = ps.project_owner_id AND p.id = ps.project_id
+           INNER JOIN users u
+             ON u.id = ps.project_owner_id
+           INNER JOIN user_tasks t
+             ON t.user_id = ps.project_owner_id AND t.project_id = ps.project_id
+           WHERE ps.shared_with_user_id = ? AND p.deleted_at IS NULL AND p.is_inbox = 0 AND u.status = 'active' AND t.deleted_at IS NULL`
+        ).bind(userId),
+      ]);
+
+    const sharedCounts: Record<string, number> = {};
+    for (const r of (sharedCountsRes.results ?? []) as Array<{ project_id: string; cnt: number }>) {
+      sharedCounts[r.project_id] = r.cnt;
+    }
+
+    const sharedProjects = (
+      (sharedProjRes.results ?? []) as Array<
+        DbProjectRow & { owner_id: string; owner_username: string; share_role: ShareRole }
+      >
+    ).map((r) => ({
+      id: r.id,
+      name: r.name,
+      color: r.color,
+      isFavorite: Boolean(r.is_favorite),
+      isInbox: false,
+      viewMode: r.view_mode,
+      order: r.sort_order,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      deletedAt: null,
+      ownerId: r.owner_id,
+      ownerUsername: r.owner_username,
+      shareRole: r.share_role,
+    }));
+
+    const sharedSections = (
+      (sharedSecRes.results ?? []) as Array<DbSectionRow & { project_owner_id: string }>
+    ).map((r) => ({
+      id: r.id,
+      projectId: r.project_id,
+      projectOwnerId: r.project_owner_id,
+      name: r.name,
+      order: r.sort_order,
+      collapsed: Boolean(r.collapsed),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      deletedAt: null,
+    }));
+
+    const sharedTasks = (
+      (sharedTaskRes.results ?? []) as Array<DbTaskRow & { project_owner_id: string }>
+    ).map((r) => {
+      let recurrence = null;
+      if (r.recurrence_json) {
+        try {
+          recurrence = JSON.parse(r.recurrence_json);
+        } catch {
+          recurrence = null;
+        }
+      }
+      return {
+        id: r.id,
+        title: r.title,
+        description: r.description,
+        projectId: r.project_id,
+        projectOwnerId: r.project_owner_id,
+        sectionId: r.section_id,
+        parentId: r.parent_id,
+        priority: r.priority,
+        dueDate: r.due_date,
+        dueTime: r.due_time,
+        recurrence,
+        labelIds: [] as string[],
+        isCompleted: Boolean(r.is_completed),
+        completedAt: r.completed_at,
+        order: r.sort_order,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+        deletedAt: null,
+      };
+    });
 
     const projects = ((projRes.results ?? []) as unknown as DbProjectRow[]).map((r) => ({
       id: r.id,
@@ -563,6 +677,12 @@ export async function handleSyncRoute(
         tasks,
         labels,
         filters,
+        sharedCounts,
+        shared: {
+          projects: sharedProjects,
+          sections: sharedSections,
+          tasks: sharedTasks,
+        },
       }),
       auth.refreshedCookie
     );
@@ -595,15 +715,139 @@ export async function handleSyncRoute(
     }
 
     const now = Date.now();
-    const seq = await allocateNextSeq(env, userId);
+    const rawItems = bodyRes.data.items as SyncPushItem[];
+    const seqByOwner = new Map<string, number>();
+
+    const getSeqForOwner = async (ownerId: string): Promise<number> => {
+      const cached = seqByOwner.get(ownerId);
+      if (cached !== undefined) return cached;
+      const next = await allocateNextSeq(env, ownerId);
+      seqByOwner.set(ownerId, next);
+      return next;
+    };
+
+    const verifyEditorAccess = async (ownerId: string, projectId: string): Promise<boolean> => {
+      const row = await env.DB.prepare(
+        `SELECT ps.role
+         FROM project_shares ps
+         INNER JOIN user_projects p
+           ON p.user_id = ps.project_owner_id AND p.id = ps.project_id
+         INNER JOIN users u
+           ON u.id = ps.project_owner_id
+         WHERE ps.project_owner_id = ? AND ps.project_id = ? AND ps.shared_with_user_id = ?
+           AND ps.role = 'editor' AND p.deleted_at IS NULL AND p.is_inbox = 0 AND u.status = 'active'
+         LIMIT 1`
+      )
+        .bind(ownerId, projectId, userId)
+        .first<{ role: ShareRole }>();
+      return Boolean(row);
+    };
+
     const statements: D1PreparedStatement[] = [];
 
-    for (const rawItem of bodyRes.data.items as SyncPushItem[]) {
-      const stmt = buildUpsertStatement(env, userId, seq, rawItem, now, true);
+    for (const rawItem of rawItems) {
+      const targetOwnerId =
+        typeof rawItem?.projectOwnerId === 'string' && rawItem.projectOwnerId.trim()
+          ? rawItem.projectOwnerId.trim()
+          : userId;
+
+      if (targetOwnerId !== userId) {
+        if (rawItem.entityType !== 'task' && rawItem.entityType !== 'section') {
+          return withRefreshedCookie(
+            jsonResponse({ error: 'Non autorizzato a modificare questa risorsa condivisa.' }, { status: 403 }),
+            auth.refreshedCookie
+          );
+        }
+
+        const itemId = validateId(rawItem.id);
+        if (!itemId) {
+          return jsonResponse({ error: 'Uno o più elementi di sincronizzazione non sono validi.' }, { status: 400 });
+        }
+
+        const table = rawItem.entityType === 'task' ? 'user_tasks' : 'user_sections';
+        const existingRow = await env.DB.prepare(
+          `SELECT project_id FROM ${table} WHERE user_id = ? AND id = ? LIMIT 1`
+        )
+          .bind(targetOwnerId, itemId)
+          .first<{ project_id: string }>();
+
+        const isDelete = rawItem.deletedAt !== undefined && rawItem.deletedAt !== null;
+        if (isDelete) {
+          if (existingRow) {
+            const allowed = await verifyEditorAccess(targetOwnerId, existingRow.project_id);
+            if (!allowed) {
+              return withRefreshedCookie(
+                jsonResponse({ error: 'Permessi insufficienti sul progetto condiviso.' }, { status: 403 }),
+                auth.refreshedCookie
+              );
+            }
+          } else {
+            const anyEditor = await env.DB.prepare(
+              `SELECT 1 FROM project_shares WHERE project_owner_id = ? AND shared_with_user_id = ? AND role = 'editor' LIMIT 1`
+            )
+              .bind(targetOwnerId, userId)
+              .first();
+            if (!anyEditor) {
+              return withRefreshedCookie(
+                jsonResponse({ error: 'Permessi insufficienti sul progetto condiviso.' }, { status: 403 }),
+                auth.refreshedCookie
+              );
+            }
+          }
+        } else {
+          const targetProjectId = isRecord(rawItem.data) ? validateId(rawItem.data.projectId) : null;
+          if (!targetProjectId) {
+            return jsonResponse({ error: 'Progetto non valido nell’elemento condiviso.' }, { status: 400 });
+          }
+          const allowed = await verifyEditorAccess(targetOwnerId, targetProjectId);
+          if (!allowed) {
+            return withRefreshedCookie(
+              jsonResponse({ error: 'Permessi insufficienti sul progetto condiviso.' }, { status: 403 }),
+              auth.refreshedCookie
+            );
+          }
+          if (existingRow && existingRow.project_id !== targetProjectId) {
+            const canLeaveOld = await verifyEditorAccess(targetOwnerId, existingRow.project_id);
+            if (!canLeaveOld) {
+              return withRefreshedCookie(
+                jsonResponse({ error: 'Non autorizzato a spostare questo elemento.' }, { status: 403 }),
+                auth.refreshedCookie
+              );
+            }
+          }
+        }
+      }
+
+      const seq = await getSeqForOwner(targetOwnerId);
+      const stmt = buildUpsertStatement(env, targetOwnerId, seq, rawItem, now, true);
       if (!stmt) {
         return jsonResponse({ error: 'Uno o più elementi di sincronizzazione non sono validi.' }, { status: 400 });
       }
       statements.push(stmt);
+
+      // If owner deletes a project, clean up its shares, invites, and public links
+      if (
+        targetOwnerId === userId &&
+        rawItem.entityType === 'project' &&
+        rawItem.deletedAt !== undefined &&
+        rawItem.deletedAt !== null &&
+        rawItem.id !== 'inbox'
+      ) {
+        statements.push(
+          env.DB.prepare(`DELETE FROM project_shares WHERE project_owner_id = ? AND project_id = ?`).bind(
+            userId,
+            rawItem.id
+          ),
+          env.DB.prepare(`DELETE FROM project_invites WHERE project_owner_id = ? AND project_id = ?`).bind(
+            userId,
+            rawItem.id
+          ),
+          env.DB.prepare(`DELETE FROM project_public_links WHERE project_owner_id = ? AND project_id = ?`).bind(
+            userId,
+            rawItem.id
+          )
+        );
+      }
     }
 
     const results = await env.DB.batch(statements);
@@ -617,8 +861,18 @@ export async function handleSyncRoute(
       }
     }
 
+    let personalCursor = seqByOwner.get(userId);
+    if (personalCursor === undefined) {
+      const state = await env.DB.prepare(
+        `SELECT current_seq FROM user_sync_state WHERE user_id = ? LIMIT 1`
+      )
+        .bind(userId)
+        .first<{ current_seq: number }>();
+      personalCursor = state?.current_seq ?? 0;
+    }
+
     return withRefreshedCookie(
-      jsonResponse({ cursor: seq, applied, skipped }),
+      jsonResponse({ cursor: personalCursor, applied, skipped }),
       auth.refreshedCookie
     );
   }

@@ -23,14 +23,17 @@ import {
   ChevronDown,
   ChevronRight,
   Columns3,
+  Eye,
   Hash,
   List,
   ListTree,
+  LogOut,
   Plus,
   Repeat,
   Star,
   Tag,
   Trash2,
+  Users,
 } from 'lucide-react';
 import {
   createSection,
@@ -52,6 +55,9 @@ interface ProjectViewProps {
   sections: Section[];
   labels: Label[];
   subtaskStatsByParent: Map<string, { total: number; completed: number }>;
+  canShare?: boolean;
+  onShareProject?: (project: Project) => void;
+  onLeaveProject?: (project: Project) => void;
   onCreateTask: (values: TaskComposerValues) => Promise<void>;
   onUpdateTask: (id: string, values: TaskComposerValues) => Promise<void>;
   onToggleComplete: (task: Task) => void;
@@ -74,6 +80,7 @@ const SortableListTask: React.FC<{
   task: Task;
   labels: Label[];
   subtaskStats?: { total: number; completed: number };
+  readOnly?: boolean;
   onToggleComplete: (task: Task) => void;
   onOpenDetail: (task: Task) => void;
   onEditInline: (task: Task) => void;
@@ -82,6 +89,7 @@ const SortableListTask: React.FC<{
   task,
   labels,
   subtaskStats,
+  readOnly = false,
   onToggleComplete,
   onOpenDetail,
   onEditInline,
@@ -89,6 +97,7 @@ const SortableListTask: React.FC<{
 }) => {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: task.id,
+    disabled: readOnly,
   });
 
   const style: React.CSSProperties = {
@@ -103,7 +112,8 @@ const SortableListTask: React.FC<{
         task={task}
         labels={labels}
         subtaskStats={subtaskStats}
-        draggableHandleProps={{ ...attributes, ...listeners }}
+        readOnly={readOnly}
+        draggableHandleProps={readOnly ? undefined : { ...attributes, ...listeners }}
         onToggleComplete={onToggleComplete}
         onOpenDetail={onOpenDetail}
         onEditInline={onEditInline}
@@ -118,12 +128,14 @@ const KanbanCard: React.FC<{
   task: Task;
   labels: Label[];
   subtaskStats?: { total: number; completed: number };
+  readOnly?: boolean;
   onToggleComplete: (task: Task) => void;
   onOpenDetail: (task: Task) => void;
   isOverlay?: boolean;
-}> = ({ task, labels, subtaskStats, onToggleComplete, onOpenDetail, isOverlay }) => {
+}> = ({ task, labels, subtaskStats, readOnly = false, onToggleComplete, onOpenDetail, isOverlay }) => {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: task.id,
+    disabled: readOnly,
   });
 
   const style: React.CSSProperties = {
@@ -139,10 +151,10 @@ const KanbanCard: React.FC<{
     <div
       ref={setNodeRef}
       style={style}
-      {...attributes}
-      {...listeners}
+      {...(readOnly ? {} : attributes)}
+      {...(readOnly ? {} : listeners)}
       onClick={() => onOpenDetail(task)}
-      className={`cursor-grab rounded-xl border border-[#E6E6E6] bg-white p-3 shadow-xs transition-shadow hover:shadow-md active:cursor-grabbing dark:border-[#353535] dark:bg-[#262626] ${
+      className={`${readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'} rounded-xl border border-[#E6E6E6] bg-white p-3 shadow-xs transition-shadow hover:shadow-md dark:border-[#353535] dark:bg-[#262626] ${
         isOverlay ? 'rotate-1 shadow-xl ring-2 ring-[#DC4C3E]/40' : ''
       }`}
     >
@@ -152,6 +164,7 @@ const KanbanCard: React.FC<{
             priority={task.priority}
             checked={task.isCompleted}
             size="sm"
+            disabled={readOnly}
             onToggle={() => onToggleComplete(task)}
           />
         </div>
@@ -247,12 +260,17 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   sections,
   labels,
   subtaskStatsByParent,
+  canShare = false,
+  onShareProject,
+  onLeaveProject,
   onCreateTask,
   onUpdateTask,
   onToggleComplete,
   onOpenDetail,
   onDeleteTask,
 }) => {
+  const isShared = Boolean(project.shareRole && project.shareRole !== 'owner');
+  const isReadOnly = project.shareRole === 'viewer';
   const [addingSection, setAddingSection] = useState(false);
   const [newSectionName, setNewSectionName] = useState('');
   const [addingInSection, setAddingInSection] = useState<string | null | undefined>(undefined);
@@ -301,11 +319,13 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     : null;
 
   const handleDragStart = (event: DragStartEvent) => {
+    if (isReadOnly) return;
     setActiveDragId(String(event.active.id));
   };
 
   const handleDragEnd = async (event: DragEndEvent) => {
     setActiveDragId(null);
+    if (isReadOnly) return;
     const { active, over } = event;
     if (!over) return;
 
@@ -380,27 +400,61 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     <div className="flex h-full flex-col">
       {/* Header progetto */}
       <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-3 px-4 pt-3 pb-3 sm:px-8 sm:pt-6 sm:pb-4">
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           <Hash className="hidden h-6 w-6 md:block" style={{ color: project.color }} />
           <h1 className="hidden text-2xl font-bold tracking-tight md:block">{project.name}</h1>
-          <button
-            type="button"
-            onClick={() => updateProject(project.id, { isFavorite: !project.isFavorite })}
-            className="inline-flex items-center gap-1.5 rounded-lg p-2 text-xs font-medium text-[#666666] hover:bg-[#F2F2F2] md:p-1.5 dark:text-[#AAAAAA] dark:hover:bg-[#2C2C2C]"
-            title={project.isFavorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
-          >
-            <Star
-              className={`h-4 w-4 ${
-                project.isFavorite ? 'fill-[#EB8909] text-[#EB8909]' : ''
-              }`}
-            />
-            <span className="md:hidden">
-              {project.isFavorite ? 'Nei preferiti' : 'Preferito'}
+          {!isShared ? (
+            <button
+              type="button"
+              onClick={() => updateProject(project.id, { isFavorite: !project.isFavorite })}
+              className="inline-flex items-center gap-1.5 rounded-lg p-2 text-xs font-medium text-[#666666] hover:bg-[#F2F2F2] md:p-1.5 dark:text-[#AAAAAA] dark:hover:bg-[#2C2C2C]"
+              title={project.isFavorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
+            >
+              <Star
+                className={`h-4 w-4 ${
+                  project.isFavorite ? 'fill-[#EB8909] text-[#EB8909]' : ''
+                }`}
+              />
+              <span className="md:hidden">
+                {project.isFavorite ? 'Nei preferiti' : 'Preferito'}
+              </span>
+            </button>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[#246FE0]/10 px-2.5 py-1 text-[11px] font-medium text-[#246FE0] dark:text-[#6EA8FF]">
+              {isReadOnly ? <Eye className="h-3 w-3" /> : <Users className="h-3 w-3" />}
+              @{project.ownerUsername} · {isReadOnly ? 'Sola lettura' : 'Editor'}
             </span>
-          </button>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
+          {!isShared && canShare && !project.isInbox && onShareProject && (
+            <button
+              type="button"
+              onClick={() => onShareProject(project)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#E5E5E5] bg-white px-2.5 py-1.5 text-xs font-medium text-[#444444] hover:bg-[#F5F5F5] dark:border-[#333333] dark:bg-[#262626] dark:text-[#DDDDDD] dark:hover:bg-[#303030]"
+              title="Condividi progetto"
+            >
+              <Users className="h-3.5 w-3.5 text-[#DC4C3E]" />
+              <span>Condividi</span>
+              {(project.sharedCount ?? 0) > 0 && (
+                <span className="rounded-full bg-[#DC4C3E]/15 px-1.5 text-[10px] font-bold text-[#DC4C3E] dark:text-[#FF7A6E]">
+                  {project.sharedCount}
+                </span>
+              )}
+            </button>
+          )}
+          {isShared && onLeaveProject && (
+            <button
+              type="button"
+              onClick={() => onLeaveProject(project)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#D1453B]/30 px-2.5 py-1.5 text-xs font-medium text-[#D1453B] hover:bg-[#D1453B]/10 dark:text-[#FF7A6E]"
+              title="Lascia progetto condiviso"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Lascia</span>
+            </button>
+          )}
           <div className="inline-flex rounded-lg border border-[#E5E5E5] bg-[#FCFAF8] p-0.5 text-xs dark:border-[#333333] dark:bg-[#262626]">
             <button
               type="button"
@@ -465,14 +519,16 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         </span>
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={() => deleteSectionCascade(col.section!.id)}
-                        className="rounded p-1.5 text-[#999999] opacity-100 hover:text-[#D1453B] md:p-1 md:opacity-0 md:group-hover:opacity-100"
-                        title="Elimina sezione e relative attività"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      {!isReadOnly && (
+                        <button
+                          type="button"
+                          onClick={() => deleteSectionCascade(col.section!.id)}
+                          className="rounded p-1.5 text-[#999999] opacity-100 hover:text-[#D1453B] md:p-1 md:opacity-0 md:group-hover:opacity-100"
+                          title="Elimina sezione e relative attività"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
                   )}
 
@@ -483,12 +539,12 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                     >
                       <div className="min-h-[8px]">
                         {colTasks.map((task) =>
-                          editingTaskId === task.id ? (
+                          editingTaskId === task.id && !isReadOnly ? (
                             <div key={task.id} className="my-2">
                               <InlineTaskEditor
-                                projects={projects}
+                                projects={isShared ? [project] : projects.filter((p) => p.shareRole !== 'viewer')}
                                 sections={sections}
-                                labels={labels}
+                                labels={isShared ? [] : labels}
                                 initialTask={task}
                                 submitLabel="Salva"
                                 onSubmit={async (values) => {
@@ -503,6 +559,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                               key={task.id}
                               task={task}
                               labels={labels}
+                              readOnly={isReadOnly}
                               subtaskStats={subtaskStatsByParent.get(task.id)}
                               onToggleComplete={onToggleComplete}
                               onOpenDetail={onOpenDetail}
@@ -513,31 +570,32 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         )}
                       </div>
 
-                      {addingInSection === col.id ? (
-                        <div className="mt-2">
-                          <InlineTaskEditor
-                            projects={projects}
-                            sections={sections}
-                            labels={labels}
-                            defaultProjectId={project.id}
-                            defaultSectionId={col.id}
-                            onSubmit={async (values) => {
-                              await onCreateTask(values);
-                              setAddingInSection(undefined);
-                            }}
-                            onCancel={() => setAddingInSection(undefined)}
-                          />
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => setAddingInSection(col.id)}
-                          className="group mt-1.5 flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-[#777777] hover:text-[#DC4C3E] dark:text-[#999999]"
-                        >
-                          <Plus className="h-4 w-4 text-[#DC4C3E]" />
-                          <span>Aggiungi attività</span>
-                        </button>
-                      )}
+                      {!isReadOnly &&
+                        (addingInSection === col.id ? (
+                          <div className="mt-2">
+                            <InlineTaskEditor
+                              projects={isShared ? [project] : projects.filter((p) => p.shareRole !== 'viewer')}
+                              sections={sections}
+                              labels={isShared ? [] : labels}
+                              defaultProjectId={project.id}
+                              defaultSectionId={col.id}
+                              onSubmit={async (values) => {
+                                await onCreateTask(values);
+                                setAddingInSection(undefined);
+                              }}
+                              onCancel={() => setAddingInSection(undefined)}
+                            />
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setAddingInSection(col.id)}
+                            className="group mt-1.5 flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-[#777777] hover:text-[#DC4C3E] dark:text-[#999999]"
+                          >
+                            <Plus className="h-4 w-4 text-[#DC4C3E]" />
+                            <span>Aggiungi attività</span>
+                          </button>
+                        ))}
                     </SortableContext>
                   )}
                 </DroppableSectionBox>
@@ -545,42 +603,44 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             })}
 
             {/* Aggiungi sezione in modalità Lista */}
-            <div className="pt-2">
-              {addingSection ? (
-                <form onSubmit={handleAddSection} className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    autoFocus
-                    value={newSectionName}
-                    onChange={(e) => setNewSectionName(e.target.value)}
-                    placeholder="Nome sezione..."
-                    className="flex-1 rounded-lg border border-[#DDDDDD] bg-transparent px-3 py-1.5 text-sm outline-none focus:border-[#DC4C3E] dark:border-[#3A3A3A]"
-                  />
-                  <button
-                    type="submit"
-                    className="rounded-lg bg-[#DC4C3E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#C53727]"
-                  >
-                    Aggiungi sezione
-                  </button>
+            {!isReadOnly && (
+              <div className="pt-2">
+                {addingSection ? (
+                  <form onSubmit={handleAddSection} className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={newSectionName}
+                      onChange={(e) => setNewSectionName(e.target.value)}
+                      placeholder="Nome sezione..."
+                      className="flex-1 rounded-lg border border-[#DDDDDD] bg-transparent px-3 py-1.5 text-sm outline-none focus:border-[#DC4C3E] dark:border-[#3A3A3A]"
+                    />
+                    <button
+                      type="submit"
+                      className="rounded-lg bg-[#DC4C3E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#C53727]"
+                    >
+                      Aggiungi sezione
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAddingSection(false)}
+                      className="rounded-lg px-2.5 py-1.5 text-xs text-[#666666] hover:bg-[#F0F0F0] dark:hover:bg-[#303030]"
+                    >
+                      Annulla
+                    </button>
+                  </form>
+                ) : (
                   <button
                     type="button"
-                    onClick={() => setAddingSection(false)}
-                    className="rounded-lg px-2.5 py-1.5 text-xs text-[#666666] hover:bg-[#F0F0F0] dark:hover:bg-[#303030]"
+                    onClick={() => setAddingSection(true)}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-transparent py-2 text-xs font-semibold text-[#888888] transition-colors hover:border-[#DC4C3E]/40 hover:text-[#DC4C3E]"
                   >
-                    Annulla
+                    <Plus className="h-3.5 w-3.5" />
+                    Aggiungi sezione
                   </button>
-                </form>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setAddingSection(true)}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-transparent py-2 text-xs font-semibold text-[#888888] transition-colors hover:border-[#DC4C3E]/40 hover:text-[#DC4C3E]"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Aggiungi sezione
-                </button>
-              )}
-            </div>
+                )}
+              </div>
+            )}
           </div>
         ) : (
           /* Modalità Bacheca Kanban */
@@ -600,7 +660,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         {colTasks.length}
                       </span>
                     </div>
-                    {col.section && (
+                    {col.section && !isReadOnly && (
                       <button
                         type="button"
                         onClick={() => deleteSectionCascade(col.section!.id)}
@@ -622,6 +682,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           key={task.id}
                           task={task}
                           labels={labels}
+                          readOnly={isReadOnly}
                           subtaskStats={subtaskStatsByParent.get(task.id)}
                           onToggleComplete={onToggleComplete}
                           onOpenDetail={onOpenDetail}
@@ -630,78 +691,82 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                     </div>
                   </SortableContext>
 
-                  <div className="mt-2.5">
-                    {addingInSection === col.id ? (
-                      <InlineTaskEditor
-                        projects={projects}
-                        sections={sections}
-                        labels={labels}
-                        defaultProjectId={project.id}
-                        defaultSectionId={col.id}
-                        submitLabel="Aggiungi"
-                        onSubmit={async (values) => {
-                          await onCreateTask(values);
-                          setAddingInSection(undefined);
-                        }}
-                        onCancel={() => setAddingInSection(undefined)}
-                      />
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setAddingInSection(col.id)}
-                        className="flex w-full items-center gap-1.5 rounded-xl px-2 py-2 text-xs font-medium text-[#666666] hover:bg-black/5 hover:text-[#DC4C3E] dark:text-[#AAAAAA] dark:hover:bg-white/5"
-                      >
-                        <Plus className="h-4 w-4 text-[#DC4C3E]" />
-                        Aggiungi attività
-                      </button>
-                    )}
-                  </div>
+                  {!isReadOnly && (
+                    <div className="mt-2.5">
+                      {addingInSection === col.id ? (
+                        <InlineTaskEditor
+                          projects={isShared ? [project] : projects.filter((p) => p.shareRole !== 'viewer')}
+                          sections={sections}
+                          labels={isShared ? [] : labels}
+                          defaultProjectId={project.id}
+                          defaultSectionId={col.id}
+                          submitLabel="Aggiungi"
+                          onSubmit={async (values) => {
+                            await onCreateTask(values);
+                            setAddingInSection(undefined);
+                          }}
+                          onCancel={() => setAddingInSection(undefined)}
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setAddingInSection(col.id)}
+                          className="flex w-full items-center gap-1.5 rounded-xl px-2 py-2 text-xs font-medium text-[#666666] hover:bg-black/5 hover:text-[#DC4C3E] dark:text-[#AAAAAA] dark:hover:bg-white/5"
+                        >
+                          <Plus className="h-4 w-4 text-[#DC4C3E]" />
+                          Aggiungi attività
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </DroppableSectionBox>
               );
             })}
 
             {/* Colonna Nuova Sezione */}
-            <div className="w-[280px] shrink-0">
-              {addingSection ? (
-                <form
-                  onSubmit={handleAddSection}
-                  className="rounded-2xl border border-[#E5E5E5] bg-white p-3 dark:border-[#3A3A3A] dark:bg-[#252525]"
-                >
-                  <input
-                    type="text"
-                    autoFocus
-                    value={newSectionName}
-                    onChange={(e) => setNewSectionName(e.target.value)}
-                    placeholder="Nome della sezione"
-                    className="w-full rounded-lg border border-[#DDDDDD] bg-transparent px-2.5 py-1.5 text-sm outline-none focus:border-[#DC4C3E] dark:border-[#3A3A3A]"
-                  />
-                  <div className="mt-2 flex gap-2">
-                    <button
-                      type="submit"
-                      className="rounded-lg bg-[#DC4C3E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#C53727]"
-                    >
-                      Aggiungi sezione
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAddingSection(false)}
-                      className="rounded-lg px-2.5 py-1.5 text-xs text-[#666666]"
-                    >
-                      Annulla
-                    </button>
-                  </div>
-                </form>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setAddingSection(true)}
-                  className="flex w-full items-center gap-2 rounded-2xl border border-dashed border-[#DDDDDD] px-4 py-3 text-xs font-semibold text-[#666666] hover:border-[#DC4C3E] hover:text-[#DC4C3E] dark:border-[#3A3A3A] dark:text-[#AAAAAA]"
-                >
-                  <Plus className="h-4 w-4" />
-                  Aggiungi sezione
-                </button>
-              )}
-            </div>
+            {!isReadOnly && (
+              <div className="w-[280px] shrink-0">
+                {addingSection ? (
+                  <form
+                    onSubmit={handleAddSection}
+                    className="rounded-2xl border border-[#E5E5E5] bg-white p-3 dark:border-[#3A3A3A] dark:bg-[#252525]"
+                  >
+                    <input
+                      type="text"
+                      autoFocus
+                      value={newSectionName}
+                      onChange={(e) => setNewSectionName(e.target.value)}
+                      placeholder="Nome della sezione"
+                      className="w-full rounded-lg border border-[#DDDDDD] bg-transparent px-2.5 py-1.5 text-sm outline-none focus:border-[#DC4C3E] dark:border-[#3A3A3A]"
+                    />
+                    <div className="mt-2 flex gap-2">
+                      <button
+                        type="submit"
+                        className="rounded-lg bg-[#DC4C3E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#C53727]"
+                      >
+                        Aggiungi sezione
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAddingSection(false)}
+                        className="rounded-lg px-2.5 py-1.5 text-xs text-[#666666]"
+                      >
+                        Annulla
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setAddingSection(true)}
+                    className="flex w-full items-center gap-2 rounded-2xl border border-dashed border-[#DDDDDD] px-4 py-3 text-xs font-semibold text-[#666666] hover:border-[#DC4C3E] hover:text-[#DC4C3E] dark:border-[#3A3A3A] dark:text-[#AAAAAA]"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Aggiungi sezione
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 

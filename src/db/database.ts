@@ -108,7 +108,8 @@ async function recordOutbox(
   entityType: SyncEntityType,
   entityId: string,
   action: 'upsert' | 'delete',
-  updatedAt: number
+  updatedAt: number,
+  projectOwnerId?: string
 ): Promise<void> {
   await db.syncOutbox.put({
     key: `${entityType}:${entityId}`,
@@ -116,7 +117,20 @@ async function recordOutbox(
     entityId,
     action,
     updatedAt,
+    projectOwnerId,
   });
+}
+
+async function getProjectShareInfo(
+  projectId: string
+): Promise<{ readOnly: boolean; projectOwnerId?: string }> {
+  const proj = await db.projects.get(projectId);
+  if (!proj) return { readOnly: false };
+  if (proj.shareRole === 'viewer') return { readOnly: true, projectOwnerId: proj.ownerId };
+  if (proj.shareRole === 'editor' && proj.ownerId) {
+    return { readOnly: false, projectOwnerId: proj.ownerId };
+  }
+  return { readOnly: false };
 }
 
 export function createId(): string {
@@ -142,24 +156,28 @@ export interface CreateTaskInput {
 
 export async function createTask(input: CreateTaskInput): Promise<Task> {
   const now = Date.now();
-  const existing = await db.tasks
-    .where('projectId')
-    .equals(input.projectId ?? INBOX_PROJECT_ID)
-    .toArray();
+  const targetProjectId = input.projectId ?? INBOX_PROJECT_ID;
+  const shareInfo = await getProjectShareInfo(targetProjectId);
+  if (shareInfo.readOnly) {
+    throw new Error('Progetto in sola lettura: non puoi aggiungere attività.');
+  }
+
+  const existing = await db.tasks.where('projectId').equals(targetProjectId).toArray();
   const maxOrder = existing.reduce((max, t) => Math.max(max, t.order), -1);
 
   const task: Task = {
     id: createId(),
     title: input.title.trim(),
     description: input.description?.trim() ?? '',
-    projectId: input.projectId ?? INBOX_PROJECT_ID,
+    projectId: targetProjectId,
+    projectOwnerId: shareInfo.projectOwnerId,
     sectionId: input.sectionId ?? null,
     parentId: input.parentId ?? null,
     priority: input.priority ?? 4,
     dueDate: input.dueDate ?? null,
     dueTime: input.dueTime ?? null,
     recurrence: input.recurrence ?? null,
-    labelIds: input.labelIds ?? [],
+    labelIds: shareInfo.projectOwnerId ? [] : (input.labelIds ?? []),
     isCompleted: false,
     completedAt: null,
     order: maxOrder + 1,
@@ -172,7 +190,7 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
   await db.transaction('rw', db.tasks, db.syncOutbox, async () => {
     await db.tasks.add(task);
     if (!task.isSample) {
-      await recordOutbox('task', task.id, 'upsert', now);
+      await recordOutbox('task', task.id, 'upsert', now, task.projectOwnerId);
     }
   });
   notifyLocalMutation();
@@ -181,14 +199,36 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
 
 export async function updateTask(id: string, changes: Partial<Task>): Promise<void> {
   const now = Date.now();
-  const patch: Partial<Task> = { ...changes, updatedAt: now, isSample: false };
-  if (changes.dueDate !== undefined || changes.dueTime !== undefined) {
-    patch.notifiedAt = null;
-  }
-  await db.transaction('rw', db.tasks, db.syncOutbox, async () => {
+  await db.transaction('rw', db.projects, db.tasks, db.syncOutbox, async () => {
+    const current = await db.tasks.get(id);
+    if (!current) return;
+
+    const currentShare = await getProjectShareInfo(current.projectId);
+    if (currentShare.readOnly) return;
+
+    const nextProjectId = changes.projectId ?? current.projectId;
+    const nextShare = await getProjectShareInfo(nextProjectId);
+    if (nextShare.readOnly) return;
+    // Do not move tasks across different owners
+    if ((currentShare.projectOwnerId ?? null) !== (nextShare.projectOwnerId ?? null)) {
+      return;
+    }
+
+    const patch: Partial<Task> = {
+      ...changes,
+      projectOwnerId: nextShare.projectOwnerId,
+      updatedAt: now,
+      isSample: false,
+    };
+    if (nextShare.projectOwnerId && changes.labelIds) {
+      patch.labelIds = [];
+    }
+    if (changes.dueDate !== undefined || changes.dueTime !== undefined) {
+      patch.notifiedAt = null;
+    }
     const count = await db.tasks.update(id, patch);
     if (count > 0) {
-      await recordOutbox('task', id, 'upsert', now);
+      await recordOutbox('task', id, 'upsert', now, nextShare.projectOwnerId);
     }
   });
   notifyLocalMutation();
@@ -197,7 +237,12 @@ export async function updateTask(id: string, changes: Partial<Task>): Promise<vo
 export async function deleteTaskWithSubtasks(id: string): Promise<Task[]> {
   const deleted: Task[] = [];
   const now = Date.now();
-  await db.transaction('rw', db.tasks, db.syncOutbox, async () => {
+  await db.transaction('rw', db.projects, db.tasks, db.syncOutbox, async () => {
+    const root = await db.tasks.get(id);
+    if (!root) return;
+    const shareInfo = await getProjectShareInfo(root.projectId);
+    if (shareInfo.readOnly) return;
+
     const collect = async (targetId: string) => {
       const task = await db.tasks.get(targetId);
       if (!task) return;
@@ -212,7 +257,7 @@ export async function deleteTaskWithSubtasks(id: string): Promise<Task[]> {
       await db.tasks.bulkDelete(deleted.map((t) => t.id));
       for (const t of deleted) {
         if (!t.isSample) {
-          await recordOutbox('task', t.id, 'delete', now);
+          await recordOutbox('task', t.id, 'delete', now, t.projectOwnerId);
         }
       }
     }
@@ -231,7 +276,7 @@ export async function restoreTasks(tasks: Task[]): Promise<void> {
     await db.tasks.bulkPut(stamped);
     for (const t of stamped) {
       if (!t.isSample) {
-        await recordOutbox('task', t.id, 'upsert', now);
+        await recordOutbox('task', t.id, 'upsert', now, t.projectOwnerId);
       }
     }
   });
@@ -247,8 +292,12 @@ export async function toggleTaskCompletion(id: string): Promise<ToggleCompletion
   const task = await db.tasks.get(id);
   if (!task) return null;
 
+  const shareInfo = await getProjectShareInfo(task.projectId);
+  if (shareInfo.readOnly) return null;
+
   const previousTask: Task = { ...task };
   const now = Date.now();
+  const ownerId = task.projectOwnerId ?? shareInfo.projectOwnerId;
 
   if (!task.isCompleted) {
     let nextOccurrenceId: string | undefined;
@@ -260,7 +309,7 @@ export async function toggleTaskCompletion(id: string): Promise<ToggleCompletion
         updatedAt: now,
         isSample: false,
       });
-      await recordOutbox('task', id, 'upsert', now);
+      await recordOutbox('task', id, 'upsert', now, ownerId);
 
       if (task.recurrence) {
         const baseDate = task.dueDate ?? getTodayISO();
@@ -268,6 +317,7 @@ export async function toggleTaskCompletion(id: string): Promise<ToggleCompletion
         const nextTask: Task = {
           ...task,
           id: createId(),
+          projectOwnerId: ownerId,
           dueDate: nextDueDate,
           isCompleted: false,
           completedAt: null,
@@ -277,7 +327,7 @@ export async function toggleTaskCompletion(id: string): Promise<ToggleCompletion
           isSample: false,
         };
         await db.tasks.add(nextTask);
-        await recordOutbox('task', nextTask.id, 'upsert', now + 1);
+        await recordOutbox('task', nextTask.id, 'upsert', now + 1, ownerId);
         nextOccurrenceId = nextTask.id;
       }
     });
@@ -292,7 +342,7 @@ export async function toggleTaskCompletion(id: string): Promise<ToggleCompletion
         updatedAt: now,
         isSample: false,
       });
-      await recordOutbox('task', id, 'upsert', now);
+      await recordOutbox('task', id, 'upsert', now, ownerId);
     });
     notifyLocalMutation();
     return { previousTask };
@@ -305,11 +355,11 @@ export async function undoToggleCompletion(result: ToggleCompletionResult): Prom
     const restored: Task = { ...result.previousTask, updatedAt: now };
     await db.tasks.put(restored);
     if (!restored.isSample) {
-      await recordOutbox('task', restored.id, 'upsert', now);
+      await recordOutbox('task', restored.id, 'upsert', now, restored.projectOwnerId);
     }
     if (result.nextOccurrenceId) {
       await db.tasks.delete(result.nextOccurrenceId);
-      await recordOutbox('task', result.nextOccurrenceId, 'delete', now);
+      await recordOutbox('task', result.nextOccurrenceId, 'delete', now, restored.projectOwnerId);
     }
   });
   notifyLocalMutation();
@@ -319,15 +369,20 @@ export async function reorderTasks(
   updates: Array<{ id: string; order: number; sectionId?: string | null }>
 ): Promise<void> {
   const now = Date.now();
-  await db.transaction('rw', db.tasks, db.syncOutbox, async () => {
+  await db.transaction('rw', db.projects, db.tasks, db.syncOutbox, async () => {
     for (const u of updates) {
+      const existing = await db.tasks.get(u.id);
+      if (!existing) continue;
+      const shareInfo = await getProjectShareInfo(existing.projectId);
+      if (shareInfo.readOnly) continue;
+
       const patch: Partial<Task> = { order: u.order, updatedAt: now, isSample: false };
       if (u.sectionId !== undefined) {
         patch.sectionId = u.sectionId;
       }
       const count = await db.tasks.update(u.id, patch);
       if (count > 0) {
-        await recordOutbox('task', u.id, 'upsert', now);
+        await recordOutbox('task', u.id, 'upsert', now, existing.projectOwnerId ?? shareInfo.projectOwnerId);
       }
     }
   });
@@ -340,19 +395,20 @@ export async function rescheduleOverdueToToday(
 ): Promise<Array<{ id: string; prevDueDate: string | null }>> {
   const snapshots: Array<{ id: string; prevDueDate: string | null }> = [];
   const now = Date.now();
-  await db.transaction('rw', db.tasks, db.syncOutbox, async () => {
+  await db.transaction('rw', db.projects, db.tasks, db.syncOutbox, async () => {
     for (const id of taskIds) {
       const t = await db.tasks.get(id);
-      if (t) {
-        snapshots.push({ id: t.id, prevDueDate: t.dueDate });
-        await db.tasks.update(id, {
-          dueDate: todayISO,
-          notifiedAt: null,
-          updatedAt: now,
-          isSample: false,
-        });
-        await recordOutbox('task', id, 'upsert', now);
-      }
+      if (!t) continue;
+      const shareInfo = await getProjectShareInfo(t.projectId);
+      if (shareInfo.readOnly) continue;
+      snapshots.push({ id: t.id, prevDueDate: t.dueDate });
+      await db.tasks.update(id, {
+        dueDate: todayISO,
+        notifiedAt: null,
+        updatedAt: now,
+        isSample: false,
+      });
+      await recordOutbox('task', id, 'upsert', now, t.projectOwnerId ?? shareInfo.projectOwnerId);
     }
   });
   if (snapshots.length > 0) {
@@ -368,12 +424,14 @@ export async function restoreTaskDueDates(
   const now = Date.now();
   await db.transaction('rw', db.tasks, db.syncOutbox, async () => {
     for (const s of snapshots) {
+      const existing = await db.tasks.get(s.id);
+      if (!existing) continue;
       const count = await db.tasks.update(s.id, {
         dueDate: s.prevDueDate,
         updatedAt: now,
       });
       if (count > 0) {
-        await recordOutbox('task', s.id, 'upsert', now);
+        await recordOutbox('task', s.id, 'upsert', now, existing.projectOwnerId);
       }
     }
   });
@@ -410,13 +468,26 @@ export async function createProject(input: {
 
 export async function updateProject(id: string, changes: Partial<Project>): Promise<void> {
   const now = Date.now();
+  let updatedShared = false;
   await db.transaction('rw', db.projects, db.syncOutbox, async () => {
+    const existing = await db.projects.get(id);
+    if (!existing) return;
+    if (existing.shareRole && existing.shareRole !== 'owner') {
+      // Shared project metadata is owned by the project owner; viewMode can still be toggled locally if needed
+      if (changes.viewMode !== undefined && Object.keys(changes).length === 1) {
+        await db.projects.update(id, { viewMode: changes.viewMode });
+        updatedShared = true;
+      }
+      return;
+    }
     const count = await db.projects.update(id, { ...changes, updatedAt: now, isSample: false });
     if (count > 0) {
       await recordOutbox('project', id, 'upsert', now);
     }
   });
-  notifyLocalMutation();
+  if (!updatedShared) {
+    notifyLocalMutation();
+  }
 }
 
 export async function deleteProjectCascade(id: string): Promise<void> {
@@ -424,6 +495,8 @@ export async function deleteProjectCascade(id: string): Promise<void> {
   const now = Date.now();
   await db.transaction('rw', db.projects, db.sections, db.tasks, db.syncOutbox, async () => {
     const proj = await db.projects.get(id);
+    if (!proj || (proj.shareRole && proj.shareRole !== 'owner')) return;
+
     const projectTasks = await db.tasks.where('projectId').equals(id).toArray();
     const projectSections = await db.sections.where('projectId').equals(id).toArray();
 
@@ -437,20 +510,43 @@ export async function deleteProjectCascade(id: string): Promise<void> {
     for (const s of projectSections) {
       if (!s.isSample) await recordOutbox('section', s.id, 'delete', now);
     }
-    if (proj && !proj.isSample) {
+    if (!proj.isSample) {
       await recordOutbox('project', id, 'delete', now);
     }
   });
   notifyLocalMutation();
 }
 
+export async function removeSharedProjectLocally(projectId: string): Promise<void> {
+  await db.transaction('rw', db.projects, db.sections, db.tasks, db.syncOutbox, async () => {
+    const proj = await db.projects.get(projectId);
+    if (!proj || !proj.shareRole || proj.shareRole === 'owner') return;
+
+    const secs = await db.sections.where('projectId').equals(projectId).toArray();
+    const tks = await db.tasks.where('projectId').equals(projectId).toArray();
+
+    await db.tasks.where('projectId').equals(projectId).delete();
+    await db.sections.where('projectId').equals(projectId).delete();
+    await db.projects.delete(projectId);
+
+    for (const s of secs) await db.syncOutbox.delete(`section:${s.id}`);
+    for (const t of tks) await db.syncOutbox.delete(`task:${t.id}`);
+  });
+}
+
 export async function createSection(projectId: string, name: string): Promise<Section> {
   const now = Date.now();
+  const shareInfo = await getProjectShareInfo(projectId);
+  if (shareInfo.readOnly) {
+    throw new Error('Progetto in sola lettura: non puoi creare sezioni.');
+  }
+
   const existing = await db.sections.where('projectId').equals(projectId).toArray();
   const maxOrder = existing.reduce((m, s) => Math.max(m, s.order), -1);
   const section: Section = {
     id: createId(),
     projectId,
+    projectOwnerId: shareInfo.projectOwnerId,
     name: name.trim(),
     order: maxOrder + 1,
     collapsed: false,
@@ -459,7 +555,7 @@ export async function createSection(projectId: string, name: string): Promise<Se
   };
   await db.transaction('rw', db.sections, db.syncOutbox, async () => {
     await db.sections.add(section);
-    await recordOutbox('section', section.id, 'upsert', now);
+    await recordOutbox('section', section.id, 'upsert', now, shareInfo.projectOwnerId);
   });
   notifyLocalMutation();
   return section;
@@ -467,10 +563,15 @@ export async function createSection(projectId: string, name: string): Promise<Se
 
 export async function updateSection(id: string, changes: Partial<Section>): Promise<void> {
   const now = Date.now();
-  await db.transaction('rw', db.sections, db.syncOutbox, async () => {
+  await db.transaction('rw', db.projects, db.sections, db.syncOutbox, async () => {
+    const sec = await db.sections.get(id);
+    if (!sec) return;
+    const shareInfo = await getProjectShareInfo(sec.projectId);
+    if (shareInfo.readOnly) return;
+
     const count = await db.sections.update(id, { ...changes, updatedAt: now, isSample: false });
     if (count > 0) {
-      await recordOutbox('section', id, 'upsert', now);
+      await recordOutbox('section', id, 'upsert', now, sec.projectOwnerId ?? shareInfo.projectOwnerId);
     }
   });
   notifyLocalMutation();
@@ -478,17 +579,22 @@ export async function updateSection(id: string, changes: Partial<Section>): Prom
 
 export async function deleteSectionCascade(id: string): Promise<void> {
   const now = Date.now();
-  await db.transaction('rw', db.sections, db.tasks, db.syncOutbox, async () => {
+  await db.transaction('rw', db.projects, db.sections, db.tasks, db.syncOutbox, async () => {
     const sec = await db.sections.get(id);
+    if (!sec) return;
+    const shareInfo = await getProjectShareInfo(sec.projectId);
+    if (shareInfo.readOnly) return;
+
+    const ownerId = sec.projectOwnerId ?? shareInfo.projectOwnerId;
     const secTasks = await db.tasks.where('sectionId').equals(id).toArray();
     await db.tasks.where('sectionId').equals(id).delete();
     await db.sections.delete(id);
 
     for (const t of secTasks) {
-      if (!t.isSample) await recordOutbox('task', t.id, 'delete', now);
+      if (!t.isSample) await recordOutbox('task', t.id, 'delete', now, t.projectOwnerId ?? ownerId);
     }
-    if (sec && !sec.isSample) {
-      await recordOutbox('section', id, 'delete', now);
+    if (!sec.isSample) {
+      await recordOutbox('section', id, 'delete', now, ownerId);
     }
   });
   notifyLocalMutation();
@@ -536,7 +642,7 @@ export async function deleteLabel(id: string): Promise<void> {
         updatedAt: now,
         isSample: false,
       });
-      await recordOutbox('task', t.id, 'upsert', now);
+      await recordOutbox('task', t.id, 'upsert', now, t.projectOwnerId);
     }
     await db.labels.delete(id);
     if (lbl && !lbl.isSample) {
