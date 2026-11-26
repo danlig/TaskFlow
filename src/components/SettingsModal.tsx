@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
-import { Bell, Download, Monitor, Moon, RotateCcw, Sun, Upload, X } from 'lucide-react';
+import { Bell, Cloud, Download, Monitor, Moon, RotateCcw, Shield, Sun, Upload, X } from 'lucide-react';
+import { useAuthSync } from '../context/AuthSyncContext';
 import { exportDatabaseToJson, importDatabaseFromJson } from '../db/backup';
 import { updateSettings } from '../db/database';
 import { seedSampleData } from '../db/seed';
@@ -11,14 +12,19 @@ interface SettingsModalProps {
   isOpen: boolean;
   settings: AppSettings | undefined;
   onClose: () => void;
+  onOpenAccount: () => void;
+  onOpenAdmin: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   isOpen,
   settings,
   onClose,
+  onOpenAccount,
+  onOpenAdmin,
 }) => {
   const { showToast } = useToast();
+  const { user, syncStatus, pendingAdminCount } = useAuthSync();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
 
@@ -98,6 +104,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         <div className="space-y-5 text-sm">
+          {/* Account & Sync */}
+          <div className="rounded-xl border border-[#EEEEEE] p-3.5 dark:border-[#333333]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-start gap-3">
+                <Cloud className="mt-0.5 h-4 w-4 shrink-0 text-[#246FE0]" />
+                <div>
+                  <div className="text-xs font-semibold">
+                    {user ? `@${user.username}` : 'Modalità anonima locale'}
+                  </div>
+                  <div className="text-[11px] text-[#777777] dark:text-[#999999]">
+                    {user
+                      ? syncStatus === 'offline'
+                        ? 'Offline · le modifiche verranno sincronizzate al ritorno online.'
+                        : 'Account collegato · sincronizzazione multi-dispositivo attiva.'
+                      : 'Accedi per sincronizzare le attività su più dispositivi.'}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {user?.role === 'admin' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenAdmin();
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#E0E0E0] px-2.5 py-1.5 text-xs font-semibold hover:bg-[#F5F5F5] dark:border-[#3A3A3A] dark:hover:bg-[#303030]"
+                  >
+                    <Shield className="h-3.5 w-3.5 text-[#DC4C3E]" />
+                    Utenti
+                    {pendingAdminCount > 0 && (
+                      <span className="rounded-full bg-[#DC4C3E] px-1.5 text-[10px] text-white">
+                        {pendingAdminCount}
+                      </span>
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenAccount();
+                  }}
+                  className="rounded-lg bg-[#DC4C3E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#C53727]"
+                >
+                  {user ? 'Gestisci' : 'Accedi'}
+                </button>
+              </div>
+            </div>
+          </div>
+
           {/* Tema */}
           <div>
             <h3 className="mb-2 text-xs font-semibold tracking-wide text-[#666666] uppercase dark:text-[#AAAAAA]">
@@ -192,7 +249,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* Ripristina esempi */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#EEEEEE] pt-3 text-xs dark:border-[#333333]">
             <span className="text-[#777777] dark:text-[#999999]">
-              Tutti i dati restano salvati solo sul tuo dispositivo.
+              {user
+                ? 'Sincronizzato con il tuo account TaskFlow su Cloudflare D1.'
+                : 'Tutti i dati restano salvati solo sul tuo dispositivo.'}
             </span>
             <button
               type="button"

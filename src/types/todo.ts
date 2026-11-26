@@ -17,6 +17,7 @@ export interface Project {
   viewMode: 'list' | 'board';
   order: number;
   createdAt: number;
+  updatedAt?: number;
   isSample?: boolean;
 }
 
@@ -27,6 +28,7 @@ export interface Section {
   order: number;
   collapsed: boolean;
   createdAt: number;
+  updatedAt?: number;
   isSample?: boolean;
 }
 
@@ -47,6 +49,7 @@ export interface Task {
   order: number;
   notifiedAt: number | null;
   createdAt: number;
+  updatedAt?: number;
   isSample?: boolean;
 }
 
@@ -56,6 +59,7 @@ export interface Label {
   color: string;
   isFavorite: boolean;
   order: number;
+  updatedAt?: number;
   isSample?: boolean;
 }
 
@@ -66,6 +70,7 @@ export interface SavedFilter {
   color: string;
   isFavorite: boolean;
   order: number;
+  updatedAt?: number;
   isSample?: boolean;
 }
 
@@ -74,6 +79,44 @@ export interface AppSettings {
   theme: 'light' | 'dark' | 'system';
   notificationsEnabled: boolean;
   sampleDataDismissed: boolean;
+}
+
+export type UserRole = 'admin' | 'user';
+export type UserStatus = 'active' | 'pending' | 'suspended';
+
+export interface AuthUser {
+  id: string;
+  username: string;
+  role: UserRole;
+  status: UserStatus;
+  mustChangePassword: boolean;
+  createdAt: number;
+  lastLoginAt: number | null;
+}
+
+export interface AdminUser extends AuthUser {
+  updatedAt: number;
+  approvedAt: number | null;
+  approvedBy: string | null;
+}
+
+export type SyncEntityType = 'project' | 'section' | 'task' | 'label' | 'filter';
+
+export interface SyncOutboxEntry {
+  key: string; // `${entityType}:${entityId}`
+  entityType: SyncEntityType;
+  entityId: string;
+  action: 'upsert' | 'delete';
+  updatedAt: number;
+}
+
+export interface SyncMetaState {
+  id: 'state';
+  userId: string;
+  user?: AuthUser;
+  lastCursor: number;
+  lastSyncedAt: number | null;
+  pendingReplaceAll?: boolean;
 }
 
 export type ViewSelection =

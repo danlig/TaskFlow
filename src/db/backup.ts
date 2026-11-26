@@ -8,7 +8,7 @@ import {
   type Task,
 } from '../types/todo';
 import { getTodayISO } from '../utils/dateUtils';
-import { db } from './database';
+import { db, notifyLocalMutation } from './database';
 import { ensureInboxAndSettings } from './seed';
 
 export interface BackupPayload {
@@ -84,9 +84,16 @@ export async function importDatabaseFromJson(file: File): Promise<{
     throw new Error('Backup incompleto: mancano progetti o attività.');
   }
 
+  const now = Date.now();
+  const normalizedProjects = projects.map((p) => ({ ...p, isSample: false, updatedAt: now }));
+  const normalizedSections = sections.map((s) => ({ ...s, isSample: false, updatedAt: now }));
+  const normalizedTasks = tasks.map((t) => ({ ...t, isSample: false, updatedAt: now }));
+  const normalizedLabels = labels.map((l) => ({ ...l, isSample: false, updatedAt: now }));
+  const normalizedFilters = filters.map((f) => ({ ...f, isSample: false, updatedAt: now }));
+
   await db.transaction(
     'rw',
-    [db.projects, db.sections, db.tasks, db.labels, db.filters, db.settings],
+    [db.projects, db.sections, db.tasks, db.labels, db.filters, db.settings, db.syncOutbox, db.syncMeta],
     async () => {
       await Promise.all([
         db.projects.clear(),
@@ -94,13 +101,14 @@ export async function importDatabaseFromJson(file: File): Promise<{
         db.tasks.clear(),
         db.labels.clear(),
         db.filters.clear(),
+        db.syncOutbox.clear(),
       ]);
 
-      await db.projects.bulkPut(projects);
-      if (sections.length > 0) await db.sections.bulkPut(sections);
-      if (tasks.length > 0) await db.tasks.bulkPut(tasks);
-      if (labels.length > 0) await db.labels.bulkPut(labels);
-      if (filters.length > 0) await db.filters.bulkPut(filters);
+      await db.projects.bulkPut(normalizedProjects);
+      if (normalizedSections.length > 0) await db.sections.bulkPut(normalizedSections);
+      if (normalizedTasks.length > 0) await db.tasks.bulkPut(normalizedTasks);
+      if (normalizedLabels.length > 0) await db.labels.bulkPut(normalizedLabels);
+      if (normalizedFilters.length > 0) await db.filters.bulkPut(normalizedFilters);
 
       if (isRecord(parsed.settings)) {
         const s = parsed.settings as Partial<AppSettings>;
@@ -109,6 +117,14 @@ export async function importDatabaseFromJson(file: File): Promise<{
           theme: s.theme === 'light' || s.theme === 'dark' || s.theme === 'system' ? s.theme : 'system',
           notificationsEnabled: Boolean(s.notificationsEnabled),
           sampleDataDismissed: Boolean(s.sampleDataDismissed),
+        });
+      }
+
+      const meta = await db.syncMeta.get('state');
+      if (meta) {
+        await db.syncMeta.put({
+          ...meta,
+          pendingReplaceAll: true,
         });
       }
     }
@@ -122,5 +138,6 @@ export async function importDatabaseFromJson(file: File): Promise<{
     throw new Error('Errore nel ripristino del progetto Inbox.');
   }
 
-  return { projects: projects.length, tasks: tasks.length };
+  notifyLocalMutation();
+  return { projects: normalizedProjects.length, tasks: normalizedTasks.length };
 }

@@ -1,0 +1,41 @@
+import { handleAdminRoute } from './routes/admin.ts';
+import { handleAuthRoute } from './routes/auth.ts';
+import { handleSyncRoute } from './routes/sync.ts';
+import { jsonResponse, validateCsrf } from './security.ts';
+import type { Env } from './types.ts';
+
+export async function handleApiRequest(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const { pathname } = url;
+
+  const csrfError = validateCsrf(request);
+  if (csrfError) {
+    return csrfError;
+  }
+
+  try {
+    const authRes = await handleAuthRoute(request, env, pathname);
+    if (authRes) return authRes;
+
+    const syncRes = await handleSyncRoute(request, env, pathname);
+    if (syncRes) return syncRes;
+
+    const adminRes = await handleAdminRoute(request, env, pathname);
+    if (adminRes) return adminRes;
+
+    return jsonResponse({ error: 'Endpoint API non trovato.' }, { status: 404 });
+  } catch (err) {
+    console.error('Unhandled API error:', err);
+    return jsonResponse({ error: 'Errore interno del server.' }, { status: 500 });
+  }
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname.startsWith('/api/')) {
+      return handleApiRequest(request, env);
+    }
+    return env.ASSETS.fetch(request);
+  },
+};

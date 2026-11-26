@@ -1,0 +1,224 @@
+import type {
+  AdminUser,
+  AuthUser,
+  Label,
+  Project,
+  SavedFilter,
+  Section,
+  SyncEntityType,
+  Task,
+  UserRole,
+  UserStatus,
+} from '../types/todo';
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(status: number, message: string, code?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setApiUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+async function apiFetch<T>(
+  path: string,
+  options: {
+    method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+    body?: unknown;
+    skipUnauthorizedCallback?: boolean;
+  } = {}
+): Promise<T> {
+  const method = options.method ?? 'GET';
+  const headers: Record<string, string> = {
+    'X-TaskFlow-Request': '1',
+  };
+  if (options.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  const response = await fetch(path, {
+    method,
+    credentials: 'same-origin',
+    headers,
+    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  });
+
+  let payload: Record<string, unknown> | null = null;
+  const contentType = response.headers.get('Content-Type') ?? '';
+  if (contentType.includes('application/json')) {
+    try {
+      payload = (await response.json()) as Record<string, unknown>;
+    } catch {
+      payload = null;
+    }
+  }
+
+  if (!response.ok) {
+    if (response.status === 401 && !options.skipUnauthorizedCallback && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
+    const msg =
+      typeof payload?.error === 'string'
+        ? payload.error
+        : `Errore di rete (${response.status})`;
+    const code = typeof payload?.code === 'string' ? payload.code : undefined;
+    throw new ApiError(response.status, msg, code);
+  }
+
+  return (payload ?? {}) as T;
+}
+
+export interface AuthStatusResponse {
+  authenticated: boolean;
+  user: AuthUser | null;
+  hasUsers: boolean;
+}
+
+export type RegisterResponse =
+  | { pending: false; user: AuthUser }
+  | { pending: true; username: string; message: string };
+
+export interface SyncPushItemPayload {
+  entityType: SyncEntityType;
+  id: string;
+  updatedAt: number;
+  deletedAt?: number | null;
+  data?: Record<string, unknown>;
+}
+
+export type RemoteProject = Project & { updatedAt: number; deletedAt: number | null };
+export type RemoteSection = Section & { updatedAt: number; deletedAt: number | null };
+export type RemoteTask = Omit<Task, 'notifiedAt'> & { updatedAt: number; deletedAt: number | null };
+export type RemoteLabel = Label & { updatedAt: number; deletedAt: number | null };
+export type RemoteFilter = SavedFilter & { updatedAt: number; deletedAt: number | null };
+
+export interface SyncPullResponse {
+  full: boolean;
+  cursor: number;
+  projects: RemoteProject[];
+  sections: RemoteSection[];
+  tasks: RemoteTask[];
+  labels: RemoteLabel[];
+  filters: RemoteFilter[];
+}
+
+export interface SyncPushResponse {
+  cursor: number;
+  applied: number;
+  skipped: number;
+}
+
+export interface SyncReplaceResponse {
+  cursor: number;
+  replaced: number;
+}
+
+export const api = {
+  getAuthStatus(): Promise<AuthStatusResponse> {
+    return apiFetch<AuthStatusResponse>('/api/auth/status', { skipUnauthorizedCallback: true });
+  },
+
+  register(username: string, password: string): Promise<RegisterResponse> {
+    return apiFetch<RegisterResponse>('/api/auth/register', {
+      method: 'POST',
+      body: { username, password },
+      skipUnauthorizedCallback: true,
+    });
+  },
+
+  login(username: string, password: string): Promise<{ user: AuthUser }> {
+    return apiFetch<{ user: AuthUser }>('/api/auth/login', {
+      method: 'POST',
+      body: { username, password },
+      skipUnauthorizedCallback: true,
+    });
+  },
+
+  logout(): Promise<{ ok: boolean }> {
+    return apiFetch<{ ok: boolean }>('/api/auth/logout', {
+      method: 'POST',
+      skipUnauthorizedCallback: true,
+    });
+  },
+
+  logoutAll(): Promise<{ ok: boolean }> {
+    return apiFetch<{ ok: boolean }>('/api/auth/logout-all', { method: 'POST' });
+  },
+
+  changePassword(currentPassword: string, newPassword: string): Promise<{ ok: boolean; user: AuthUser }> {
+    return apiFetch<{ ok: boolean; user: AuthUser }>('/api/auth/change-password', {
+      method: 'POST',
+      body: { currentPassword, newPassword },
+      skipUnauthorizedCallback: true,
+    });
+  },
+
+  pullSync(since: number): Promise<SyncPullResponse> {
+    return apiFetch<SyncPullResponse>(`/api/sync?since=${encodeURIComponent(String(since))}`);
+  },
+
+  pushSync(items: SyncPushItemPayload[]): Promise<SyncPushResponse> {
+    return apiFetch<SyncPushResponse>('/api/sync/push', {
+      method: 'POST',
+      body: { items },
+    });
+  },
+
+  replaceSync(items: SyncPushItemPayload[]): Promise<SyncReplaceResponse> {
+    return apiFetch<SyncReplaceResponse>('/api/sync/replace', {
+      method: 'POST',
+      body: { items },
+    });
+  },
+
+  adminGetUsers(): Promise<{ users: AdminUser[]; pendingCount: number }> {
+    return apiFetch<{ users: AdminUser[]; pendingCount: number }>('/api/admin/users');
+  },
+
+  adminApproveUser(userId: string): Promise<{ ok: boolean }> {
+    return apiFetch<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(userId)}/approve`, {
+      method: 'POST',
+    });
+  },
+
+  adminRejectUser(userId: string): Promise<{ ok: boolean }> {
+    return apiFetch<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(userId)}/reject`, {
+      method: 'POST',
+    });
+  },
+
+  adminUpdateUser(
+    userId: string,
+    patch: { status?: Extract<UserStatus, 'active' | 'suspended'>; role?: UserRole }
+  ): Promise<{ ok: boolean }> {
+    return apiFetch<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(userId)}`, {
+      method: 'PATCH',
+      body: patch,
+    });
+  },
+
+  adminResetPassword(userId: string, temporaryPassword: string): Promise<{ ok: boolean }> {
+    return apiFetch<{ ok: boolean }>(
+      `/api/admin/users/${encodeURIComponent(userId)}/reset-password`,
+      {
+        method: 'POST',
+        body: { temporaryPassword },
+      }
+    );
+  },
+
+  adminDeleteUser(userId: string): Promise<{ ok: boolean }> {
+    return apiFetch<{ ok: boolean }>(`/api/admin/users/${encodeURIComponent(userId)}`, {
+      method: 'DELETE',
+    });
+  },
+};

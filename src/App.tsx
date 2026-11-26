@@ -8,6 +8,7 @@ import {
   deleteProjectCascade,
   deleteTaskWithSubtasks,
   rescheduleOverdueToToday,
+  restoreTaskDueDates,
   restoreTasks,
   toggleTaskCompletion,
   undoToggleCompletion,
@@ -15,6 +16,7 @@ import {
   updateTask,
 } from './db/database';
 import { clearSampleData, ensureInitialized } from './db/seed';
+import { AuthSyncProvider, useAuthSync } from './context/AuthSyncContext';
 import { useToast, ToastProvider } from './context/ToastContext';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { usePwaInstall } from './hooks/usePwaInstall';
@@ -23,6 +25,8 @@ import { useTheme } from './hooks/useTheme';
 import { INBOX_PROJECT_ID, type Project, type Task, type ViewSelection } from './types/todo';
 import { addDaysISO, getTodayISO } from './utils/dateUtils';
 import type { TaskComposerValues } from './components/InlineTaskEditor';
+import { AccountModal } from './components/AccountModal';
+import { AdminModal } from './components/AdminModal';
 import { CompletedView } from './components/CompletedView';
 import { FiltersLabelsView } from './components/FiltersLabelsView';
 import { InboxView } from './components/InboxView';
@@ -39,6 +43,7 @@ import { UpcomingView } from './components/UpcomingView';
 
 const MainShell: React.FC = () => {
   const { showToast } = useToast();
+  const { user } = useAuthSync();
   const { theme, cycleTheme } = useTheme();
   const { canInstall, promptInstall } = usePwaInstall();
   useTaskNotifications();
@@ -50,6 +55,8 @@ const MainShell: React.FC = () => {
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
   const [projectModalOpen, setProjectModalOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
@@ -57,6 +64,12 @@ const MainShell: React.FC = () => {
   useEffect(() => {
     void ensureInitialized().then(() => setReady(true));
   }, []);
+
+  useEffect(() => {
+    if (user?.mustChangePassword) {
+      setAccountOpen(true);
+    }
+  }, [user?.id, user?.mustChangePassword]);
 
   const projects = useLiveQuery(() => db.projects.orderBy('order').toArray(), []) ?? [];
   const sections = useLiveQuery(() => db.sections.orderBy('order').toArray(), []) ?? [];
@@ -112,6 +125,8 @@ const MainShell: React.FC = () => {
     setQuickAddOpen(false);
     setSearchOpen(false);
     setSettingsOpen(false);
+    setAccountOpen(false);
+    setAdminOpen(false);
     setProjectModalOpen(false);
     setDetailTaskId(null);
   }, []);
@@ -184,13 +199,7 @@ const MainShell: React.FC = () => {
     const snapshots = await rescheduleOverdueToToday(taskIds, today);
     showToast({
       message: `${snapshots.length} attività riprogrammate a oggi`,
-      onUndo: async () => {
-        await db.transaction('rw', db.tasks, async () => {
-          for (const s of snapshots) {
-            await db.tasks.update(s.id, { dueDate: s.prevDueDate });
-          }
-        });
-      },
+      onUndo: () => restoreTaskDueDates(snapshots),
     });
   };
 
@@ -372,6 +381,8 @@ const MainShell: React.FC = () => {
     quickAddOpen ||
     searchOpen ||
     settingsOpen ||
+    accountOpen ||
+    adminOpen ||
     projectModalOpen ||
     Boolean(detailTaskId);
 
@@ -386,6 +397,8 @@ const MainShell: React.FC = () => {
         onOpenQuickAdd={() => setQuickAddOpen(true)}
         onOpenSearch={() => setSearchOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenAccount={() => setAccountOpen(true)}
+        onOpenAdmin={() => setAdminOpen(true)}
         onCreateProject={() => {
           setEditingProject(null);
           setProjectModalOpen(true);
@@ -545,6 +558,19 @@ const MainShell: React.FC = () => {
         isOpen={settingsOpen}
         settings={settings}
         onClose={() => setSettingsOpen(false)}
+        onOpenAccount={() => setAccountOpen(true)}
+        onOpenAdmin={() => setAdminOpen(true)}
+      />
+
+      <AccountModal
+        isOpen={accountOpen}
+        onClose={() => setAccountOpen(false)}
+        onOpenAdmin={() => setAdminOpen(true)}
+      />
+
+      <AdminModal
+        isOpen={adminOpen}
+        onClose={() => setAdminOpen(false)}
       />
     </div>
   );
@@ -553,7 +579,9 @@ const MainShell: React.FC = () => {
 export function App() {
   return (
     <ToastProvider>
-      <MainShell />
+      <AuthSyncProvider>
+        <MainShell />
+      </AuthSyncProvider>
     </ToastProvider>
   );
 }

@@ -1,8 +1,11 @@
 import React from 'react';
 import {
+  AlertTriangle,
   Calendar,
   CalendarDays,
   CheckCircle2,
+  Cloud,
+  CloudOff,
   Download,
   Filter,
   Hash,
@@ -12,14 +15,17 @@ import {
   PanelLeftClose,
   Plus,
   PlusCircle,
+  RefreshCw,
   Search,
   Settings,
+  Shield,
   Sparkles,
   Star,
   Sun,
   Tag,
   Trash2,
 } from 'lucide-react';
+import { useAuthSync } from '../context/AuthSyncContext';
 import type { AppSettings, Label, Project, SavedFilter, ViewSelection } from '../types/todo';
 
 interface SidebarProps {
@@ -31,6 +37,8 @@ interface SidebarProps {
   onOpenQuickAdd: () => void;
   onOpenSearch: () => void;
   onOpenSettings: () => void;
+  onOpenAccount: () => void;
+  onOpenAdmin: () => void;
   onCreateProject: () => void;
   onEditProject: (project: Project) => void;
   onDeleteProject: (project: Project) => void;
@@ -61,6 +69,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenQuickAdd,
   onOpenSearch,
   onOpenSettings,
+  onOpenAccount,
+  onOpenAdmin,
   onCreateProject,
   onEditProject,
   onDeleteProject,
@@ -76,6 +86,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   theme,
   onCycleTheme,
 }) => {
+  const { user, syncStatus, pendingAdminCount } = useAuthSync();
   const [menuProjectId, setMenuProjectId] = React.useState<string | null>(null);
 
   const todayDayNum = new Date().getDate();
@@ -134,19 +145,49 @@ export const Sidebar: React.FC<SidebarProps> = ({
       >
         {/* Header utente / brand */}
         <div className="flex items-center justify-between px-3 pt-3 pb-2">
-          <div className="flex items-center gap-2.5">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#DC4C3E] text-xs font-bold text-white shadow-xs">
-              T
+          <button
+            type="button"
+            onClick={() => runActionAndCloseMobile(onOpenAccount)}
+            className="flex min-w-0 items-center gap-2.5 rounded-lg px-1.5 py-1 text-left transition-colors hover:bg-[#EFECE7] dark:hover:bg-[#333333]"
+            title={user ? 'Gestisci account e sincronizzazione' : 'Accedi o crea un account'}
+          >
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#DC4C3E] text-xs font-bold text-white shadow-xs">
+              {user ? user.username.slice(0, 1).toUpperCase() : 'T'}
             </div>
-            <div className="leading-tight">
-              <div className="text-sm font-semibold text-[#202020] dark:text-[#EDEDED]">
-                TaskFlow
+            <div className="min-w-0 leading-tight">
+              <div className="flex items-center gap-1.5 truncate text-sm font-semibold text-[#202020] dark:text-[#EDEDED]">
+                <span className="truncate">{user ? `@${user.username}` : 'TaskFlow'}</span>
               </div>
-              <div className="text-[11px] text-[#777777] dark:text-[#999999]">
-                Locale · Offline
+              <div className="flex items-center gap-1 text-[11px] text-[#777777] dark:text-[#999999]">
+                {!user ? (
+                  <>
+                    <Cloud className="h-3 w-3" />
+                    <span>Locale · Accedi</span>
+                  </>
+                ) : syncStatus === 'syncing' ? (
+                  <>
+                    <RefreshCw className="h-3 w-3 animate-spin text-[#246FE0]" />
+                    <span>Sincronizzazione...</span>
+                  </>
+                ) : syncStatus === 'offline' ? (
+                  <>
+                    <CloudOff className="h-3 w-3 text-[#EB8909]" />
+                    <span>Offline</span>
+                  </>
+                ) : syncStatus === 'error' ? (
+                  <>
+                    <AlertTriangle className="h-3 w-3 text-[#D1453B]" />
+                    <span>Errore sync</span>
+                  </>
+                ) : (
+                  <>
+                    <Cloud className="h-3 w-3 text-[#058527] dark:text-[#4BB543]" />
+                    <span>Sincronizzato</span>
+                  </>
+                )}
               </div>
             </div>
-          </div>
+          </button>
 
           <div className="flex items-center gap-1">
             <button
@@ -278,6 +319,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <span>Completati</span>
               </span>
             </button>
+
+            {user?.role === 'admin' && (
+              <button
+                type="button"
+                onClick={() => runActionAndCloseMobile(onOpenAdmin)}
+                className={navBtnClass(false)}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Shield className="h-[18px] w-[18px] text-[#DC4C3E]" />
+                  <span>Gestione utenti</span>
+                </span>
+                {pendingAdminCount > 0 && (
+                  <span className="rounded-full bg-[#DC4C3E] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                    {pendingAdminCount}
+                  </span>
+                )}
+              </button>
+            )}
           </div>
 
           {/* Preferiti */}

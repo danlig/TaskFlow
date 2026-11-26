@@ -14,6 +14,7 @@ export async function ensureInboxAndSettings(): Promise<AppSettings> {
       viewMode: 'list',
       order: 0,
       createdAt: Date.now(),
+      updatedAt: 0,
     });
   }
 

@@ -1,0 +1,41 @@
+import type { D1Database, Fetcher } from '@cloudflare/workers-types';
+
+export interface Env {
+  DB: D1Database;
+  ASSETS: Fetcher;
+}
+
+export type UserRole = 'admin' | 'user';
+export type UserStatus = 'active' | 'pending' | 'suspended';
+
+export interface AuthUserDto {
+  id: string;
+  username: string;
+  role: UserRole;
+  status: UserStatus;
+  mustChangePassword: boolean;
+  createdAt: number;
+  lastLoginAt: number | null;
+}
+
+export interface AdminUserDto extends AuthUserDto {
+  updatedAt: number;
+  approvedAt: number | null;
+  approvedBy: string | null;
+}
+
+export type SyncEntityType = 'project' | 'section' | 'task' | 'label' | 'filter';
+
+export interface SyncPushItem {
+  entityType: SyncEntityType;
+  id: string;
+  updatedAt: number;
+  deletedAt?: number | null;
+  data?: Record<string, unknown>;
+}
+
+export interface AuthenticatedContext {
+  user: AuthUserDto;
+  sessionId: string;
+  refreshedCookie?: string;
+}

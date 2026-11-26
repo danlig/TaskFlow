@@ -8,6 +8,9 @@ import {
   type RecurrenceRule,
   type SavedFilter,
   type Section,
+  type SyncEntityType,
+  type SyncMetaState,
+  type SyncOutboxEntry,
   type Task,
 } from '../types/todo';
 import { getTodayISO } from '../utils/dateUtils';
@@ -20,6 +23,8 @@ export class TodoDatabase extends Dexie {
   labels!: Table<Label, string>;
   filters!: Table<SavedFilter, string>;
   settings!: Table<AppSettings, string>;
+  syncOutbox!: Table<SyncOutboxEntry, string>;
+  syncMeta!: Table<SyncMetaState, string>;
 
   constructor() {
     super('taskflow_local_db');
@@ -31,10 +36,88 @@ export class TodoDatabase extends Dexie {
       filters: 'id, order, isFavorite',
       settings: 'id',
     });
+    this.version(2)
+      .stores({
+        projects: 'id, order, isFavorite, isInbox',
+        sections: 'id, projectId, order',
+        tasks: 'id, projectId, sectionId, parentId, dueDate, isCompleted, order, *labelIds',
+        labels: 'id, name, order, isFavorite',
+        filters: 'id, order, isFavorite',
+        settings: 'id',
+        syncOutbox: 'key, entityType, updatedAt',
+        syncMeta: 'id',
+      })
+      .upgrade(async (tx) => {
+        const now = Date.now();
+        await Promise.all([
+          tx
+            .table('projects')
+            .toCollection()
+            .modify((p: Project) => {
+              if (p.updatedAt === undefined) {
+                p.updatedAt = p.id === INBOX_PROJECT_ID ? 0 : (p.createdAt ?? now);
+              }
+            }),
+          tx
+            .table('sections')
+            .toCollection()
+            .modify((s: Section) => {
+              if (s.updatedAt === undefined) s.updatedAt = s.createdAt ?? now;
+            }),
+          tx
+            .table('tasks')
+            .toCollection()
+            .modify((t: Task) => {
+              if (t.updatedAt === undefined) t.updatedAt = t.createdAt ?? now;
+            }),
+          tx
+            .table('labels')
+            .toCollection()
+            .modify((l: Label) => {
+              if (l.updatedAt === undefined) l.updatedAt = now;
+            }),
+          tx
+            .table('filters')
+            .toCollection()
+            .modify((f: SavedFilter) => {
+              if (f.updatedAt === undefined) f.updatedAt = now;
+            }),
+        ]);
+      });
   }
 }
 
 export const db = new TodoDatabase();
+
+const mutationListeners = new Set<() => void>();
+
+export function onLocalDataMutated(listener: () => void): () => void {
+  mutationListeners.add(listener);
+  return () => {
+    mutationListeners.delete(listener);
+  };
+}
+
+export function notifyLocalMutation(): void {
+  for (const listener of mutationListeners) {
+    listener();
+  }
+}
+
+async function recordOutbox(
+  entityType: SyncEntityType,
+  entityId: string,
+  action: 'upsert' | 'delete',
+  updatedAt: number
+): Promise<void> {
+  await db.syncOutbox.put({
+    key: `${entityType}:${entityId}`,
+    entityType,
+    entityId,
+    action,
+    updatedAt,
+  });
+}
 
 export function createId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -58,6 +141,7 @@ export interface CreateTaskInput {
 }
 
 export async function createTask(input: CreateTaskInput): Promise<Task> {
+  const now = Date.now();
   const existing = await db.tasks
     .where('projectId')
     .equals(input.projectId ?? INBOX_PROJECT_ID)
@@ -80,25 +164,40 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
     completedAt: null,
     order: maxOrder + 1,
     notifiedAt: null,
-    createdAt: Date.now(),
+    createdAt: now,
+    updatedAt: now,
     isSample: input.isSample,
   };
 
-  await db.tasks.add(task);
+  await db.transaction('rw', db.tasks, db.syncOutbox, async () => {
+    await db.tasks.add(task);
+    if (!task.isSample) {
+      await recordOutbox('task', task.id, 'upsert', now);
+    }
+  });
+  notifyLocalMutation();
   return task;
 }
 
 export async function updateTask(id: string, changes: Partial<Task>): Promise<void> {
-  const patch: Partial<Task> = { ...changes };
+  const now = Date.now();
+  const patch: Partial<Task> = { ...changes, updatedAt: now, isSample: false };
   if (changes.dueDate !== undefined || changes.dueTime !== undefined) {
     patch.notifiedAt = null;
   }
-  await db.tasks.update(id, patch);
+  await db.transaction('rw', db.tasks, db.syncOutbox, async () => {
+    const count = await db.tasks.update(id, patch);
+    if (count > 0) {
+      await recordOutbox('task', id, 'upsert', now);
+    }
+  });
+  notifyLocalMutation();
 }
 
 export async function deleteTaskWithSubtasks(id: string): Promise<Task[]> {
   const deleted: Task[] = [];
-  await db.transaction('rw', db.tasks, async () => {
+  const now = Date.now();
+  await db.transaction('rw', db.tasks, db.syncOutbox, async () => {
     const collect = async (targetId: string) => {
       const task = await db.tasks.get(targetId);
       if (!task) return;
@@ -111,14 +210,32 @@ export async function deleteTaskWithSubtasks(id: string): Promise<Task[]> {
     await collect(id);
     if (deleted.length > 0) {
       await db.tasks.bulkDelete(deleted.map((t) => t.id));
+      for (const t of deleted) {
+        if (!t.isSample) {
+          await recordOutbox('task', t.id, 'delete', now);
+        }
+      }
     }
   });
+  if (deleted.length > 0) {
+    notifyLocalMutation();
+  }
   return deleted;
 }
 
 export async function restoreTasks(tasks: Task[]): Promise<void> {
   if (tasks.length === 0) return;
-  await db.tasks.bulkPut(tasks);
+  const now = Date.now();
+  const stamped = tasks.map((t) => ({ ...t, updatedAt: now }));
+  await db.transaction('rw', db.tasks, db.syncOutbox, async () => {
+    await db.tasks.bulkPut(stamped);
+    for (const t of stamped) {
+      if (!t.isSample) {
+        await recordOutbox('task', t.id, 'upsert', now);
+      }
+    }
+  });
+  notifyLocalMutation();
 }
 
 export interface ToggleCompletionResult {
@@ -131,17 +248,19 @@ export async function toggleTaskCompletion(id: string): Promise<ToggleCompletion
   if (!task) return null;
 
   const previousTask: Task = { ...task };
+  const now = Date.now();
 
   if (!task.isCompleted) {
-    const now = Date.now();
-    // If the task is recurring and not a subtask (or even if it is), create next occurrence or advance
     let nextOccurrenceId: string | undefined;
 
-    await db.transaction('rw', db.tasks, async () => {
+    await db.transaction('rw', db.tasks, db.syncOutbox, async () => {
       await db.tasks.update(id, {
         isCompleted: true,
         completedAt: now,
+        updatedAt: now,
+        isSample: false,
       });
+      await recordOutbox('task', id, 'upsert', now);
 
       if (task.recurrence) {
         const baseDate = task.dueDate ?? getTodayISO();
@@ -154,43 +273,65 @@ export async function toggleTaskCompletion(id: string): Promise<ToggleCompletion
           completedAt: null,
           notifiedAt: null,
           createdAt: now + 1,
+          updatedAt: now + 1,
+          isSample: false,
         };
         await db.tasks.add(nextTask);
+        await recordOutbox('task', nextTask.id, 'upsert', now + 1);
         nextOccurrenceId = nextTask.id;
       }
     });
 
+    notifyLocalMutation();
     return { previousTask, nextOccurrenceId };
   } else {
-    await db.tasks.update(id, {
-      isCompleted: false,
-      completedAt: null,
+    await db.transaction('rw', db.tasks, db.syncOutbox, async () => {
+      await db.tasks.update(id, {
+        isCompleted: false,
+        completedAt: null,
+        updatedAt: now,
+        isSample: false,
+      });
+      await recordOutbox('task', id, 'upsert', now);
     });
+    notifyLocalMutation();
     return { previousTask };
   }
 }
 
 export async function undoToggleCompletion(result: ToggleCompletionResult): Promise<void> {
-  await db.transaction('rw', db.tasks, async () => {
-    await db.tasks.put(result.previousTask);
+  const now = Date.now();
+  await db.transaction('rw', db.tasks, db.syncOutbox, async () => {
+    const restored: Task = { ...result.previousTask, updatedAt: now };
+    await db.tasks.put(restored);
+    if (!restored.isSample) {
+      await recordOutbox('task', restored.id, 'upsert', now);
+    }
     if (result.nextOccurrenceId) {
       await db.tasks.delete(result.nextOccurrenceId);
+      await recordOutbox('task', result.nextOccurrenceId, 'delete', now);
     }
   });
+  notifyLocalMutation();
 }
 
 export async function reorderTasks(
   updates: Array<{ id: string; order: number; sectionId?: string | null }>
 ): Promise<void> {
-  await db.transaction('rw', db.tasks, async () => {
+  const now = Date.now();
+  await db.transaction('rw', db.tasks, db.syncOutbox, async () => {
     for (const u of updates) {
-      const patch: Partial<Task> = { order: u.order };
+      const patch: Partial<Task> = { order: u.order, updatedAt: now, isSample: false };
       if (u.sectionId !== undefined) {
         patch.sectionId = u.sectionId;
       }
-      await db.tasks.update(u.id, patch);
+      const count = await db.tasks.update(u.id, patch);
+      if (count > 0) {
+        await recordOutbox('task', u.id, 'upsert', now);
+      }
     }
   });
+  notifyLocalMutation();
 }
 
 export async function rescheduleOverdueToToday(
@@ -198,16 +339,45 @@ export async function rescheduleOverdueToToday(
   todayISO: string
 ): Promise<Array<{ id: string; prevDueDate: string | null }>> {
   const snapshots: Array<{ id: string; prevDueDate: string | null }> = [];
-  await db.transaction('rw', db.tasks, async () => {
+  const now = Date.now();
+  await db.transaction('rw', db.tasks, db.syncOutbox, async () => {
     for (const id of taskIds) {
       const t = await db.tasks.get(id);
       if (t) {
         snapshots.push({ id: t.id, prevDueDate: t.dueDate });
-        await db.tasks.update(id, { dueDate: todayISO, notifiedAt: null });
+        await db.tasks.update(id, {
+          dueDate: todayISO,
+          notifiedAt: null,
+          updatedAt: now,
+          isSample: false,
+        });
+        await recordOutbox('task', id, 'upsert', now);
       }
     }
   });
+  if (snapshots.length > 0) {
+    notifyLocalMutation();
+  }
   return snapshots;
+}
+
+export async function restoreTaskDueDates(
+  snapshots: Array<{ id: string; prevDueDate: string | null }>
+): Promise<void> {
+  if (snapshots.length === 0) return;
+  const now = Date.now();
+  await db.transaction('rw', db.tasks, db.syncOutbox, async () => {
+    for (const s of snapshots) {
+      const count = await db.tasks.update(s.id, {
+        dueDate: s.prevDueDate,
+        updatedAt: now,
+      });
+      if (count > 0) {
+        await recordOutbox('task', s.id, 'upsert', now);
+      }
+    }
+  });
+  notifyLocalMutation();
 }
 
 export async function createProject(input: {
@@ -216,6 +386,7 @@ export async function createProject(input: {
   isFavorite?: boolean;
   viewMode?: 'list' | 'board';
 }): Promise<Project> {
+  const now = Date.now();
   const all = await db.projects.toArray();
   const maxOrder = all.reduce((m, p) => Math.max(m, p.order), 0);
   const project: Project = {
@@ -226,26 +397,55 @@ export async function createProject(input: {
     isInbox: false,
     viewMode: input.viewMode ?? 'list',
     order: maxOrder + 1,
-    createdAt: Date.now(),
+    createdAt: now,
+    updatedAt: now,
   };
-  await db.projects.add(project);
+  await db.transaction('rw', db.projects, db.syncOutbox, async () => {
+    await db.projects.add(project);
+    await recordOutbox('project', project.id, 'upsert', now);
+  });
+  notifyLocalMutation();
   return project;
 }
 
 export async function updateProject(id: string, changes: Partial<Project>): Promise<void> {
-  await db.projects.update(id, changes);
+  const now = Date.now();
+  await db.transaction('rw', db.projects, db.syncOutbox, async () => {
+    const count = await db.projects.update(id, { ...changes, updatedAt: now, isSample: false });
+    if (count > 0) {
+      await recordOutbox('project', id, 'upsert', now);
+    }
+  });
+  notifyLocalMutation();
 }
 
 export async function deleteProjectCascade(id: string): Promise<void> {
   if (id === INBOX_PROJECT_ID) return;
-  await db.transaction('rw', db.projects, db.sections, db.tasks, async () => {
+  const now = Date.now();
+  await db.transaction('rw', db.projects, db.sections, db.tasks, db.syncOutbox, async () => {
+    const proj = await db.projects.get(id);
+    const projectTasks = await db.tasks.where('projectId').equals(id).toArray();
+    const projectSections = await db.sections.where('projectId').equals(id).toArray();
+
     await db.tasks.where('projectId').equals(id).delete();
     await db.sections.where('projectId').equals(id).delete();
     await db.projects.delete(id);
+
+    for (const t of projectTasks) {
+      if (!t.isSample) await recordOutbox('task', t.id, 'delete', now);
+    }
+    for (const s of projectSections) {
+      if (!s.isSample) await recordOutbox('section', s.id, 'delete', now);
+    }
+    if (proj && !proj.isSample) {
+      await recordOutbox('project', id, 'delete', now);
+    }
   });
+  notifyLocalMutation();
 }
 
 export async function createSection(projectId: string, name: string): Promise<Section> {
+  const now = Date.now();
   const existing = await db.sections.where('projectId').equals(projectId).toArray();
   const maxOrder = existing.reduce((m, s) => Math.max(m, s.order), -1);
   const section: Section = {
@@ -254,24 +454,48 @@ export async function createSection(projectId: string, name: string): Promise<Se
     name: name.trim(),
     order: maxOrder + 1,
     collapsed: false,
-    createdAt: Date.now(),
+    createdAt: now,
+    updatedAt: now,
   };
-  await db.sections.add(section);
+  await db.transaction('rw', db.sections, db.syncOutbox, async () => {
+    await db.sections.add(section);
+    await recordOutbox('section', section.id, 'upsert', now);
+  });
+  notifyLocalMutation();
   return section;
 }
 
 export async function updateSection(id: string, changes: Partial<Section>): Promise<void> {
-  await db.sections.update(id, changes);
+  const now = Date.now();
+  await db.transaction('rw', db.sections, db.syncOutbox, async () => {
+    const count = await db.sections.update(id, { ...changes, updatedAt: now, isSample: false });
+    if (count > 0) {
+      await recordOutbox('section', id, 'upsert', now);
+    }
+  });
+  notifyLocalMutation();
 }
 
 export async function deleteSectionCascade(id: string): Promise<void> {
-  await db.transaction('rw', db.sections, db.tasks, async () => {
+  const now = Date.now();
+  await db.transaction('rw', db.sections, db.tasks, db.syncOutbox, async () => {
+    const sec = await db.sections.get(id);
+    const secTasks = await db.tasks.where('sectionId').equals(id).toArray();
     await db.tasks.where('sectionId').equals(id).delete();
     await db.sections.delete(id);
+
+    for (const t of secTasks) {
+      if (!t.isSample) await recordOutbox('task', t.id, 'delete', now);
+    }
+    if (sec && !sec.isSample) {
+      await recordOutbox('section', id, 'delete', now);
+    }
   });
+  notifyLocalMutation();
 }
 
 export async function createLabel(name: string, color: string, isFavorite = false): Promise<Label> {
+  const now = Date.now();
   const all = await db.labels.toArray();
   const maxOrder = all.reduce((m, l) => Math.max(m, l.order), -1);
   const label: Label = {
@@ -280,25 +504,46 @@ export async function createLabel(name: string, color: string, isFavorite = fals
     color,
     isFavorite,
     order: maxOrder + 1,
+    updatedAt: now,
   };
-  await db.labels.add(label);
+  await db.transaction('rw', db.labels, db.syncOutbox, async () => {
+    await db.labels.add(label);
+    await recordOutbox('label', label.id, 'upsert', now);
+  });
+  notifyLocalMutation();
   return label;
 }
 
 export async function updateLabel(id: string, changes: Partial<Label>): Promise<void> {
-  await db.labels.update(id, changes);
+  const now = Date.now();
+  await db.transaction('rw', db.labels, db.syncOutbox, async () => {
+    const count = await db.labels.update(id, { ...changes, updatedAt: now, isSample: false });
+    if (count > 0) {
+      await recordOutbox('label', id, 'upsert', now);
+    }
+  });
+  notifyLocalMutation();
 }
 
 export async function deleteLabel(id: string): Promise<void> {
-  await db.transaction('rw', db.labels, db.tasks, async () => {
+  const now = Date.now();
+  await db.transaction('rw', db.labels, db.tasks, db.syncOutbox, async () => {
+    const lbl = await db.labels.get(id);
     const tasksWithLabel = await db.tasks.where('labelIds').equals(id).toArray();
     for (const t of tasksWithLabel) {
       await db.tasks.update(t.id, {
         labelIds: t.labelIds.filter((lid) => lid !== id),
+        updatedAt: now,
+        isSample: false,
       });
+      await recordOutbox('task', t.id, 'upsert', now);
     }
     await db.labels.delete(id);
+    if (lbl && !lbl.isSample) {
+      await recordOutbox('label', id, 'delete', now);
+    }
   });
+  notifyLocalMutation();
 }
 
 export async function createSavedFilter(input: {
@@ -307,6 +552,7 @@ export async function createSavedFilter(input: {
   color: string;
   isFavorite?: boolean;
 }): Promise<SavedFilter> {
+  const now = Date.now();
   const all = await db.filters.toArray();
   const maxOrder = all.reduce((m, f) => Math.max(m, f.order), -1);
   const filter: SavedFilter = {
@@ -316,17 +562,37 @@ export async function createSavedFilter(input: {
     color: input.color,
     isFavorite: input.isFavorite ?? false,
     order: maxOrder + 1,
+    updatedAt: now,
   };
-  await db.filters.add(filter);
+  await db.transaction('rw', db.filters, db.syncOutbox, async () => {
+    await db.filters.add(filter);
+    await recordOutbox('filter', filter.id, 'upsert', now);
+  });
+  notifyLocalMutation();
   return filter;
 }
 
 export async function updateSavedFilter(id: string, changes: Partial<SavedFilter>): Promise<void> {
-  await db.filters.update(id, changes);
+  const now = Date.now();
+  await db.transaction('rw', db.filters, db.syncOutbox, async () => {
+    const count = await db.filters.update(id, { ...changes, updatedAt: now, isSample: false });
+    if (count > 0) {
+      await recordOutbox('filter', id, 'upsert', now);
+    }
+  });
+  notifyLocalMutation();
 }
 
 export async function deleteSavedFilter(id: string): Promise<void> {
-  await db.filters.delete(id);
+  const now = Date.now();
+  await db.transaction('rw', db.filters, db.syncOutbox, async () => {
+    const flt = await db.filters.get(id);
+    await db.filters.delete(id);
+    if (flt && !flt.isSample) {
+      await recordOutbox('filter', id, 'delete', now);
+    }
+  });
+  notifyLocalMutation();
 }
 
 export async function updateSettings(changes: Partial<AppSettings>): Promise<void> {
@@ -340,4 +606,51 @@ export async function updateSettings(changes: Partial<AppSettings>): Promise<voi
     ...changes,
   };
   await db.settings.put(merged);
+}
+
+export async function resetLocalDatabaseForLogout(): Promise<void> {
+  await db.transaction(
+    'rw',
+    [
+      db.projects,
+      db.sections,
+      db.tasks,
+      db.labels,
+      db.filters,
+      db.syncOutbox,
+      db.syncMeta,
+      db.settings,
+    ],
+    async () => {
+      await Promise.all([
+        db.projects.clear(),
+        db.sections.clear(),
+        db.tasks.clear(),
+        db.labels.clear(),
+        db.filters.clear(),
+        db.syncOutbox.clear(),
+        db.syncMeta.clear(),
+      ]);
+
+      await db.projects.put({
+        id: INBOX_PROJECT_ID,
+        name: 'Inbox',
+        color: '#246FE0',
+        isFavorite: false,
+        isInbox: true,
+        viewMode: 'list',
+        order: 0,
+        createdAt: Date.now(),
+        updatedAt: 0,
+      });
+
+      const currentSettings = await db.settings.get('default');
+      await db.settings.put({
+        id: 'default',
+        theme: currentSettings?.theme ?? 'system',
+        notificationsEnabled: currentSettings?.notificationsEnabled ?? false,
+        sampleDataDismissed: true,
+      });
+    }
+  );
 }
