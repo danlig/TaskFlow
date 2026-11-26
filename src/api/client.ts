@@ -125,10 +125,12 @@ export interface SyncPullResponse {
   habits?: RemoteHabit[];
   habitCheckIns?: RemoteHabitCheckIn[];
   sharedCounts?: Record<string, number>;
+  sharedFolderCounts?: Record<string, number>;
   shared?: {
     projects: RemoteProject[];
     sections: RemoteSection[];
     tasks: RemoteTask[];
+    folders?: RemoteFolder[];
   };
 }
 
@@ -344,6 +346,55 @@ export const api = {
   getPublicProject(token: string): Promise<PublicProjectPayload> {
     return apiFetch(`/api/public/projects/${encodeURIComponent(token)}`, {
       skipUnauthorizedCallback: true,
+    });
+  },
+
+  getFolderShares(folderId: string): Promise<{ collaborators: ProjectCollaborator[] }> {
+    return apiFetch(`/api/folders/${encodeURIComponent(folderId)}/shares`);
+  },
+
+  shareFolderWithUser(
+    folderId: string,
+    username: string,
+    role: ShareRole
+  ): Promise<{ collaborator: ProjectCollaborator }> {
+    return apiFetch(`/api/folders/${encodeURIComponent(folderId)}/shares`, {
+      method: 'POST',
+      body: { username, role },
+    });
+  },
+
+  updateFolderShareRole(
+    folderId: string,
+    targetUserId: string,
+    role: ShareRole
+  ): Promise<{ ok: boolean }> {
+    return apiFetch(
+      `/api/folders/${encodeURIComponent(folderId)}/shares/${encodeURIComponent(targetUserId)}`,
+      {
+        method: 'PATCH',
+        body: { role },
+      }
+    );
+  },
+
+  removeFolderCollaborator(folderId: string, targetUserId: string): Promise<{ ok: boolean }> {
+    return apiFetch(
+      `/api/folders/${encodeURIComponent(folderId)}/shares/${encodeURIComponent(targetUserId)}`,
+      { method: 'DELETE' }
+    );
+  },
+
+  leaveSharedFolder(folderId: string, ownerId: string): Promise<{ ok: boolean }> {
+    return apiFetch(`/api/folders/${encodeURIComponent(folderId)}/leave`, {
+      method: 'POST',
+      body: { ownerId },
+    });
+  },
+
+  makeFolderPrivate(folderId: string): Promise<{ ok: boolean }> {
+    return apiFetch(`/api/folders/${encodeURIComponent(folderId)}/make-private`, {
+      method: 'POST',
     });
   },
 };

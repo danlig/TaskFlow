@@ -80,6 +80,7 @@ export const ContextMenuProvider: React.FC<{ children: React.ReactNode }> = ({ c
     if (!menu) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.stopImmediatePropagation();
         setMenu(null);
       }
     };

@@ -248,7 +248,7 @@ export const PomodoroProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       const label = phase === 'focus' ? 'Focus' : 'Pausa';
       document.title = `${mm}:${ss} · ${label} · TaskFlow`;
     } else {
-      document.title = 'TaskFlow — Todo List Locale';
+      document.title = 'TaskFlow';
     }
   }, [isRunning, phase, secondsLeft]);
 

@@ -216,7 +216,11 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                       )}
                       {proj && (
                         <span className="inline-flex items-center gap-1 text-xs text-[#777777]">
-                          <Hash className="h-3 w-3" style={{ color: proj.color }} />
+                          {proj.emoji ? (
+                            <span>{proj.emoji}</span>
+                          ) : (
+                            <Hash className="h-3 w-3" style={{ color: proj.color }} />
+                          )}
                           {proj.name}
                         </span>
                       )}
@@ -257,7 +261,11 @@ export const SearchModal: React.FC<SearchModalProps> = ({
                           : 'hover:bg-[#F5F5F5] dark:hover:bg-[#303030]'
                       }`}
                     >
-                      <Hash className="h-4 w-4" style={{ color: p.color }} />
+                      {p.emoji ? (
+                        <span className="text-sm">{p.emoji}</span>
+                      ) : (
+                        <Hash className="h-4 w-4" style={{ color: p.color }} />
+                      )}
                       <span>{p.name}</span>
                     </button>
                   );

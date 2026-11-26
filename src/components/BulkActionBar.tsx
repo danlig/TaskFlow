@@ -3,11 +3,14 @@ import {
   Calendar,
   CheckCircle2,
   ClipboardCopy,
+  ExternalLink,
   Flag,
   FolderKanban,
+  Timer,
   Trash2,
   X,
 } from 'lucide-react';
+import { usePomodoro } from '../context/PomodoroContext';
 import { useTaskSelection } from '../context/TaskSelectionContext';
 import { useToast } from '../context/ToastContext';
 import {
@@ -24,10 +27,16 @@ import { addDaysISO, getTodayISO } from '../utils/dateUtils';
 interface BulkActionBarProps {
   tasks: Task[];
   projects: Project[];
+  onOpenDetail?: (task: Task) => void;
 }
 
-export const BulkActionBar: React.FC<BulkActionBarProps> = ({ tasks, projects }) => {
+export const BulkActionBar: React.FC<BulkActionBarProps> = ({
+  tasks,
+  projects,
+  onOpenDetail,
+}) => {
   const { selectedIds, selectionCount, clearSelection } = useTaskSelection();
+  const { startForTask } = usePomodoro();
   const { showToast } = useToast();
   const [openPopover, setOpenPopover] = useState<'priority' | 'due' | 'project' | null>(null);
 
@@ -95,6 +104,38 @@ export const BulkActionBar: React.FC<BulkActionBarProps> = ({ tasks, projects })
         </div>
 
         <div className="flex flex-wrap items-center gap-1">
+          {selectionCount === 1 && selectedTasks[0] && (
+            <>
+              {onOpenDetail && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = selectedTasks[0];
+                    clearSelection();
+                    onOpenDetail(target);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium text-[#444444] hover:bg-[#F3F3F3] dark:text-[#DDDDDD] dark:hover:bg-[#333333]"
+                  title="Apri dettagli"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Apri</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const target = selectedTasks[0];
+                  clearSelection();
+                  startForTask(target.id);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-medium text-[#DC4C3E] hover:bg-[#FFF0EE] dark:hover:bg-[#382725]"
+                title="Avvia Pomodoro"
+              >
+                <Timer className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Pomodoro</span>
+              </button>
+            </>
+          )}
           <button
             type="button"
             onClick={() => void handleComplete()}

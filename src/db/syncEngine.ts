@@ -26,6 +26,7 @@ function serializeProject(p: Project, fallbackNow: number): SyncPushItemPayload 
     data: {
       name: p.name,
       color: p.color,
+      emoji: p.emoji ?? null,
       folderId: p.folderId ?? null,
       isFavorite: p.isFavorite,
       isInbox: p.id === INBOX_PROJECT_ID ? true : p.isInbox,
@@ -121,6 +122,7 @@ function serializeFolder(f: ProjectFolder, fallbackNow: number): SyncPushItemPay
     data: {
       name: f.name,
       color: f.color,
+      emoji: f.emoji ?? null,
       collapsed: f.collapsed,
       order: f.order,
       createdAt: f.createdAt,
@@ -207,7 +209,9 @@ async function collectAllRealLocalItems(includeDefaultInbox: boolean): Promise<S
     if (!f.isSample) items.push(serializeFilter(f, now));
   }
   for (const folder of folders) {
-    if (!folder.isSample) items.push(serializeFolder(folder, now));
+    if (folder.isSample) continue;
+    if (folder.shareRole && folder.shareRole !== 'owner') continue;
+    items.push(serializeFolder(folder, now));
   }
   for (const h of habits) {
     items.push(serializeHabit(h, now));
@@ -229,6 +233,7 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
   const outboxEntries = await db.syncOutbox.toArray();
   const pendingByKey = new Map(outboxEntries.map((e) => [e.key, e]));
   const sharedCounts = pull.sharedCounts ?? {};
+  const sharedFolderCounts = pull.sharedFolderCounts ?? {};
 
   await db.transaction(
     'rw',
@@ -278,7 +283,12 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
           .filter((f) => !remoteFilterIds.has(f.id) && !pendingByKey.has(`filter:${f.id}`))
           .map((f) => f.id);
         const delFolders = localFolders
-          .filter((f) => !remoteFolderIds.has(f.id) && !pendingByKey.has(`folder:${f.id}`))
+          .filter(
+            (f) =>
+              (!f.shareRole || f.shareRole === 'owner') &&
+              !remoteFolderIds.has(f.id) &&
+              !pendingByKey.has(`folder:${f.id}`)
+          )
           .map((f) => f.id);
         const delHabits = localHabits
           .filter((h) => !remoteHabitIds.has(h.id) && !pendingByKey.has(`habit:${h.id}`))
@@ -310,6 +320,7 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
             id: p.id,
             name: p.name,
             color: p.color,
+            emoji: p.emoji ?? null,
             folderId: p.folderId ?? null,
             isFavorite: p.isFavorite,
             isInbox: p.id === INBOX_PROJECT_ID ? true : p.isInbox,
@@ -433,12 +444,25 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
             id: folder.id,
             name: folder.name,
             color: folder.color,
+            emoji: folder.emoji ?? null,
             collapsed: folder.collapsed,
             order: folder.order,
             createdAt: folder.createdAt,
             updatedAt: folder.updatedAt,
             isSample: false,
+            shareRole: 'owner',
+            sharedCount: sharedFolderCounts[folder.id] ?? 0,
           });
+        }
+      }
+
+      const currentOwnedFolders = await db.folders
+        .filter((f) => !f.shareRole || f.shareRole === 'owner')
+        .toArray();
+      for (const ofld of currentOwnedFolders) {
+        const nextCount = sharedFolderCounts[ofld.id] ?? 0;
+        if ((ofld.sharedCount ?? 0) !== nextCount || ofld.shareRole !== 'owner') {
+          await db.folders.update(ofld.id, { shareRole: 'owner', sharedCount: nextCount });
         }
       }
 
@@ -490,22 +514,29 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
         }
       }
 
-      // Sync shared projects snapshot from other owners
+      // Sync shared projects & folders snapshot from other owners
       if (pull.shared) {
+        const remoteSharedFolders = pull.shared.folders ?? [];
         const remoteSharedProjs = pull.shared.projects;
         const remoteSharedSecs = pull.shared.sections;
         const remoteSharedTasks = pull.shared.tasks;
 
+        const remoteSharedFolderIds = new Set(remoteSharedFolders.map((f) => f.id));
         const remoteSharedProjIds = new Set(remoteSharedProjs.map((p) => p.id));
         const remoteSharedSecIds = new Set(remoteSharedSecs.map((s) => s.id));
         const remoteSharedTaskIds = new Set(remoteSharedTasks.map((t) => t.id));
 
-        const [localSharedProjs, localSharedSecs, localSharedTasks] = await Promise.all([
-          db.projects.filter((p) => Boolean(p.shareRole && p.shareRole !== 'owner')).toArray(),
-          db.sections.filter((s) => Boolean(s.projectOwnerId)).toArray(),
-          db.tasks.filter((t) => Boolean(t.projectOwnerId)).toArray(),
-        ]);
+        const [localSharedFolders, localSharedProjs, localSharedSecs, localSharedTasks] =
+          await Promise.all([
+            db.folders.filter((f) => Boolean(f.shareRole && f.shareRole !== 'owner')).toArray(),
+            db.projects.filter((p) => Boolean(p.shareRole && p.shareRole !== 'owner')).toArray(),
+            db.sections.filter((s) => Boolean(s.projectOwnerId)).toArray(),
+            db.tasks.filter((t) => Boolean(t.projectOwnerId)).toArray(),
+          ]);
 
+        const staleFolders = localSharedFolders
+          .filter((f) => !remoteSharedFolderIds.has(f.id))
+          .map((f) => f.id);
         const staleProjs = localSharedProjs.filter((p) => !remoteSharedProjIds.has(p.id)).map((p) => p.id);
         const staleSecs = localSharedSecs
           .filter((s) => !remoteSharedSecIds.has(s.id) && !pendingByKey.has(`section:${s.id}`))
@@ -515,10 +546,29 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
           .map((t) => t.id);
 
         await Promise.all([
+          staleFolders.length > 0 ? db.folders.bulkDelete(staleFolders) : Promise.resolve(),
           staleProjs.length > 0 ? db.projects.bulkDelete(staleProjs) : Promise.resolve(),
           staleSecs.length > 0 ? db.sections.bulkDelete(staleSecs) : Promise.resolve(),
           staleTasks.length > 0 ? db.tasks.bulkDelete(staleTasks) : Promise.resolve(),
         ]);
+
+        for (const sf of remoteSharedFolders) {
+          const existing = await db.folders.get(sf.id);
+          await db.folders.put({
+            id: sf.id,
+            name: sf.name,
+            color: sf.color,
+            emoji: sf.emoji ?? null,
+            collapsed: existing?.collapsed ?? sf.collapsed,
+            order: sf.order,
+            createdAt: sf.createdAt,
+            updatedAt: sf.updatedAt,
+            isSample: false,
+            ownerId: sf.ownerId,
+            ownerUsername: sf.ownerUsername,
+            shareRole: sf.shareRole,
+          });
+        }
 
         for (const sp of remoteSharedProjs) {
           const existing = await db.projects.get(sp.id);
@@ -526,6 +576,8 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
             id: sp.id,
             name: sp.name,
             color: sp.color,
+            emoji: sp.emoji ?? null,
+            folderId: sp.folderId ?? null,
             isFavorite: sp.isFavorite,
             isInbox: false,
             viewMode: existing?.viewMode ?? sp.viewMode,

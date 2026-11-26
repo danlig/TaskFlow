@@ -267,7 +267,11 @@ export const TaskItem: React.FC<TaskItemProps> = ({
     ]
   );
 
-  const longPress = useLongPress(openTaskMenu, false, 500);
+  const handleLongPressSelect = useCallback(
+    () => toggleSelect(task.id),
+    [task.id, toggleSelect]
+  );
+  const longPress = useLongPress(handleLongPressSelect, false, 450);
 
   const handleTouchStart = (e: React.TouchEvent) => {
     longPress.onTouchStart(e);
@@ -366,7 +370,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
         onTouchCancel={finishSwipe}
         onClick={(e) => {
           if (Date.now() < suppressClickUntilRef.current || longPress.shouldSuppressClick()) return;
-          if (e.ctrlKey || e.metaKey) {
+          if (e.ctrlKey || e.metaKey || selectionCount > 0) {
             e.preventDefault();
             e.stopPropagation();
             toggleSelect(task.id);
@@ -384,7 +388,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
                 transition: isSwiping ? 'none' : 'transform 200ms ease-out',
               }
         }
-        className={`group relative flex cursor-pointer touch-pan-y items-start gap-3 px-2.5 py-3 transition-colors sm:gap-2.5 sm:px-2 sm:py-2.5 ${
+        className={`group relative flex cursor-pointer touch-pan-y items-start gap-3 px-3 py-3.5 transition-colors sm:gap-2.5 sm:px-2 sm:py-2.5 ${
           selected
             ? 'bg-[#DC4C3E]/[0.08] ring-1 ring-inset ring-[#DC4C3E]/40 dark:bg-[#DC4C3E]/15'
             : 'hover:bg-[#FAFAFA] dark:hover:bg-[#252525]'
@@ -415,7 +419,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
 
         <div className="min-w-0 flex-1">
           <div
-            className={`text-[15px] leading-[22px] break-words sm:text-[14px] sm:leading-[20px] ${
+            className={`text-[16px] leading-[23px] break-words sm:text-[14px] sm:leading-[20px] ${
               task.isCompleted
                 ? 'text-[#888888] line-through dark:text-[#777777]'
                 : 'text-[#202020] dark:text-[#EDEDED]'
@@ -425,7 +429,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
           </div>
 
           {task.description && (
-            <p className="mt-0.5 line-clamp-1 text-xs text-[#666666] dark:text-[#9A9A9A]">
+            <p className="mt-0.5 line-clamp-1 text-[13px] text-[#666666] sm:text-xs dark:text-[#9A9A9A]">
               {task.description}
             </p>
           )}

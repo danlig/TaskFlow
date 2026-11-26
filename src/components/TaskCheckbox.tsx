@@ -20,13 +20,13 @@ export const TaskCheckbox: React.FC<TaskCheckboxProps> = ({
   const cfg = PRIORITY_CONFIG[priority];
   const hitArea =
     size === 'sm'
-      ? '-m-2 h-9 w-9 md:m-0 md:h-auto md:w-auto'
-      : '-m-2.5 h-10 w-10 md:m-0 md:h-auto md:w-auto';
+      ? '-m-2.5 h-10 w-10 md:m-0 md:h-auto md:w-auto'
+      : '-m-3 h-11 w-11 md:m-0 md:h-auto md:w-auto';
   const dim =
     size === 'sm'
-      ? 'h-[18px] w-[18px] md:h-4 md:w-4'
-      : 'h-[20px] w-[20px] md:h-[18px] md:w-[18px]';
-  const iconDim = size === 'sm' ? 'h-2.5 w-2.5' : 'h-3 w-3';
+      ? 'h-[20px] w-[20px] md:h-4 md:w-4'
+      : 'h-[22px] w-[22px] md:h-[18px] md:w-[18px]';
+  const iconDim = size === 'sm' ? 'h-3 w-3 md:h-2.5 md:w-2.5' : 'h-3.5 w-3.5 md:h-3 md:w-3';
 
   return (
     <button

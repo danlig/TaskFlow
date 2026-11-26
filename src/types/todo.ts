@@ -16,6 +16,7 @@ export interface Project {
   id: string;
   name: string;
   color: string;
+  emoji?: string | null;
   folderId?: string | null;
   isFavorite: boolean;
   isInbox: boolean;
@@ -34,11 +35,16 @@ export interface ProjectFolder {
   id: string;
   name: string;
   color: string;
+  emoji?: string | null;
   collapsed: boolean;
   order: number;
   createdAt: number;
   updatedAt?: number;
   isSample?: boolean;
+  ownerId?: string;
+  ownerUsername?: string;
+  shareRole?: ProjectRole;
+  sharedCount?: number;
 }
 
 export type HabitFrequencyType = 'specific_days' | 'times_per_week' | 'interval';
@@ -235,6 +241,7 @@ export type ViewSelection =
   | { type: 'upcoming' }
   | { type: 'calendar' }
   | { type: 'habits' }
+  | { type: 'eisenhower' }
   | { type: 'filters-labels' }
   | { type: 'completed' }
   | { type: 'project'; projectId: string }

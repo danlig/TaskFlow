@@ -28,6 +28,7 @@ interface DbProjectRow {
   id: string;
   name: string;
   color: string;
+  emoji: string | null;
   is_favorite: number;
   is_inbox: number;
   view_mode: 'list' | 'board';
@@ -43,6 +44,7 @@ interface DbFolderRow {
   id: string;
   name: string;
   color: string;
+  emoji: string | null;
   collapsed: number;
   sort_order: number;
   created_at: number;
@@ -258,6 +260,10 @@ function buildUpsertStatement(
     case 'project': {
       const name = validateString(data.name, 1, 200);
       const color = validateString(data.color ?? '#246FE0', 1, 32);
+      const emoji =
+        data.emoji === null || data.emoji === undefined
+          ? null
+          : validateString(data.emoji, 1, 16);
       const folderIdRes = validateNullableId(data.folderId);
       const rawViewMode =
         data.viewMode === 'workflow'
@@ -277,11 +283,12 @@ function buildUpsertStatement(
 
       return env.DB.prepare(
         `INSERT INTO user_projects (
-           user_id, id, name, color, is_favorite, is_inbox, view_mode, board_layout, folder_id, sort_order, created_at, updated_at, sync_seq, deleted_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+           user_id, id, name, color, emoji, is_favorite, is_inbox, view_mode, board_layout, folder_id, sort_order, created_at, updated_at, sync_seq, deleted_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
          ON CONFLICT(user_id, id) DO UPDATE SET
            name = excluded.name,
            color = excluded.color,
+           emoji = excluded.emoji,
            is_favorite = excluded.is_favorite,
            is_inbox = excluded.is_inbox,
            view_mode = excluded.view_mode,
@@ -297,6 +304,7 @@ function buildUpsertStatement(
         id,
         name,
         color,
+        emoji,
         isFavorite,
         isInbox,
         dbViewMode,
@@ -511,6 +519,10 @@ function buildUpsertStatement(
     case 'folder': {
       const name = validateString(data.name, 1, 150);
       const color = validateString(data.color ?? '#246FE0', 1, 32);
+      const emoji =
+        data.emoji === null || data.emoji === undefined
+          ? null
+          : validateString(data.emoji, 1, 16);
       const order = validateNumber(data.order, 0);
       const createdAt = clampTimestamp(data.createdAt ?? updatedAt, now);
       if (!name || !color || order === null || createdAt === null) return null;
@@ -518,18 +530,19 @@ function buildUpsertStatement(
 
       return env.DB.prepare(
         `INSERT INTO user_folders (
-           user_id, id, name, color, collapsed, sort_order, created_at, updated_at, sync_seq, deleted_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+           user_id, id, name, color, emoji, collapsed, sort_order, created_at, updated_at, sync_seq, deleted_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
          ON CONFLICT(user_id, id) DO UPDATE SET
            name = excluded.name,
            color = excluded.color,
+           emoji = excluded.emoji,
            collapsed = excluded.collapsed,
            sort_order = excluded.sort_order,
            updated_at = excluded.updated_at,
            sync_seq = excluded.sync_seq,
            deleted_at = NULL
          ${useLww ? `${lwwClause}user_folders.updated_at` : ''}`
-      ).bind(userId, id, name, color, collapsed, order, createdAt, updatedAt, seq);
+      ).bind(userId, id, name, color, emoji, collapsed, order, createdAt, updatedAt, seq);
     }
 
     case 'habit': {
@@ -730,12 +743,17 @@ export async function handleSyncRoute(
       habitRes,
       checkInRes,
       sharedCountsRes,
+      sharedFolderCountsRes,
+      sharedFoldersRes,
       sharedProjRes,
+      folderSharedProjRes,
       sharedSecRes,
+      folderSharedSecRes,
       sharedTaskRes,
+      folderSharedTaskRes,
     ] = await env.DB.batch([
       env.DB.prepare(
-        `SELECT id, name, color, is_favorite, is_inbox, view_mode, board_layout, folder_id, sort_order, created_at, updated_at, deleted_at
+        `SELECT id, name, color, emoji, is_favorite, is_inbox, view_mode, board_layout, folder_id, sort_order, created_at, updated_at, deleted_at
          FROM user_projects WHERE user_id = ? AND ${filterClause}`
       ).bind(...bindParams),
       env.DB.prepare(
@@ -756,7 +774,7 @@ export async function handleSyncRoute(
          FROM user_filters WHERE user_id = ? AND ${filterClause}`
       ).bind(...bindParams),
       env.DB.prepare(
-        `SELECT id, name, color, collapsed, sort_order, created_at, updated_at, deleted_at
+        `SELECT id, name, color, emoji, collapsed, sort_order, created_at, updated_at, deleted_at
          FROM user_folders WHERE user_id = ? AND ${filterClause}`
       ).bind(...bindParams),
       env.DB.prepare(
@@ -776,14 +794,43 @@ export async function handleSyncRoute(
          GROUP BY ps.project_id`
       ).bind(userId),
       env.DB.prepare(
+        `SELECT fs.folder_id, COUNT(*) AS cnt
+         FROM folder_shares fs
+         INNER JOIN users u ON u.id = fs.shared_with_user_id
+         WHERE fs.folder_owner_id = ? AND u.status = 'active'
+         GROUP BY fs.folder_id`
+      ).bind(userId),
+      env.DB.prepare(
+        `SELECT f.user_id AS owner_id, u.username AS owner_username, fs.role AS share_role,
+                f.id, f.name, f.color, f.emoji, f.collapsed, f.sort_order, f.created_at, f.updated_at
+         FROM folder_shares fs
+         INNER JOIN user_folders f
+           ON f.user_id = fs.folder_owner_id AND f.id = fs.folder_id
+         INNER JOIN users u
+           ON u.id = fs.folder_owner_id
+         WHERE fs.shared_with_user_id = ? AND f.deleted_at IS NULL AND u.status = 'active'`
+      ).bind(userId),
+      env.DB.prepare(
         `SELECT p.user_id AS owner_id, u.username AS owner_username, ps.role AS share_role,
-                p.id, p.name, p.color, p.is_favorite, p.is_inbox, p.view_mode, p.board_layout, p.sort_order, p.created_at, p.updated_at
+                p.id, p.name, p.color, p.emoji, p.folder_id, p.is_favorite, p.is_inbox, p.view_mode, p.board_layout, p.sort_order, p.created_at, p.updated_at
          FROM project_shares ps
          INNER JOIN user_projects p
            ON p.user_id = ps.project_owner_id AND p.id = ps.project_id
          INNER JOIN users u
            ON u.id = ps.project_owner_id
          WHERE ps.shared_with_user_id = ? AND p.deleted_at IS NULL AND p.is_inbox = 0 AND u.status = 'active'`
+      ).bind(userId),
+      env.DB.prepare(
+        `SELECT p.user_id AS owner_id, u.username AS owner_username, fs.role AS share_role,
+                p.id, p.name, p.color, p.emoji, p.folder_id, p.is_favorite, p.is_inbox, p.view_mode, p.board_layout, p.sort_order, p.created_at, p.updated_at
+         FROM folder_shares fs
+         INNER JOIN user_folders f
+           ON f.user_id = fs.folder_owner_id AND f.id = fs.folder_id
+         INNER JOIN user_projects p
+           ON p.user_id = fs.folder_owner_id AND p.folder_id = fs.folder_id
+         INNER JOIN users u
+           ON u.id = fs.folder_owner_id
+         WHERE fs.shared_with_user_id = ? AND f.deleted_at IS NULL AND p.deleted_at IS NULL AND p.is_inbox = 0 AND u.status = 'active'`
       ).bind(userId),
       env.DB.prepare(
         `SELECT s.user_id AS project_owner_id, s.id, s.project_id, s.name, s.sort_order, s.collapsed, s.created_at, s.updated_at
@@ -795,6 +842,19 @@ export async function handleSyncRoute(
          INNER JOIN user_sections s
            ON s.user_id = ps.project_owner_id AND s.project_id = ps.project_id
          WHERE ps.shared_with_user_id = ? AND p.deleted_at IS NULL AND p.is_inbox = 0 AND u.status = 'active' AND s.deleted_at IS NULL`
+      ).bind(userId),
+      env.DB.prepare(
+        `SELECT s.user_id AS project_owner_id, s.id, s.project_id, s.name, s.sort_order, s.collapsed, s.created_at, s.updated_at
+         FROM folder_shares fs
+         INNER JOIN user_folders f
+           ON f.user_id = fs.folder_owner_id AND f.id = fs.folder_id
+         INNER JOIN user_projects p
+           ON p.user_id = fs.folder_owner_id AND p.folder_id = fs.folder_id
+         INNER JOIN users u
+           ON u.id = fs.folder_owner_id
+         INNER JOIN user_sections s
+           ON s.user_id = fs.folder_owner_id AND s.project_id = p.id
+         WHERE fs.shared_with_user_id = ? AND f.deleted_at IS NULL AND p.deleted_at IS NULL AND p.is_inbox = 0 AND u.status = 'active' AND s.deleted_at IS NULL`
       ).bind(userId),
       env.DB.prepare(
         `SELECT t.user_id AS project_owner_id, t.id, t.title, t.description, t.project_id, t.section_id, t.parent_id,
@@ -809,6 +869,21 @@ export async function handleSyncRoute(
            ON t.user_id = ps.project_owner_id AND t.project_id = ps.project_id
          WHERE ps.shared_with_user_id = ? AND p.deleted_at IS NULL AND p.is_inbox = 0 AND u.status = 'active' AND t.deleted_at IS NULL`
       ).bind(userId),
+      env.DB.prepare(
+        `SELECT t.user_id AS project_owner_id, t.id, t.title, t.description, t.project_id, t.section_id, t.parent_id,
+                t.priority, t.due_date, t.due_time, t.recurrence_json, t.label_ids_json,
+                t.is_completed, t.completed_at, t.sort_order, t.kanban_status, t.estimated_minutes, t.created_at, t.updated_at
+         FROM folder_shares fs
+         INNER JOIN user_folders f
+           ON f.user_id = fs.folder_owner_id AND f.id = fs.folder_id
+         INNER JOIN user_projects p
+           ON p.user_id = fs.folder_owner_id AND p.folder_id = fs.folder_id
+         INNER JOIN users u
+           ON u.id = fs.folder_owner_id
+         INNER JOIN user_tasks t
+           ON t.user_id = fs.folder_owner_id AND t.project_id = p.id
+         WHERE fs.shared_with_user_id = ? AND f.deleted_at IS NULL AND p.deleted_at IS NULL AND p.is_inbox = 0 AND u.status = 'active' AND t.deleted_at IS NULL`
+      ).bind(userId),
     ]);
 
     const sharedCounts: Record<string, number> = {};
@@ -816,14 +891,43 @@ export async function handleSyncRoute(
       sharedCounts[r.project_id] = r.cnt;
     }
 
-    const sharedProjects = (
-      (sharedProjRes.results ?? []) as Array<
-        DbProjectRow & { owner_id: string; owner_username: string; share_role: ShareRole }
+    const sharedFolderCounts: Record<string, number> = {};
+    for (const r of (sharedFolderCountsRes.results ?? []) as Array<{ folder_id: string; cnt: number }>) {
+      sharedFolderCounts[r.folder_id] = r.cnt;
+    }
+
+    const sharedFolders = (
+      (sharedFoldersRes.results ?? []) as Array<
+        DbFolderRow & { owner_id: string; owner_username: string; share_role: ShareRole }
       >
     ).map((r) => ({
       id: r.id,
       name: r.name,
       color: r.color,
+      emoji: r.emoji ?? null,
+      collapsed: Boolean(r.collapsed),
+      order: r.sort_order,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      deletedAt: null,
+      ownerId: r.owner_id,
+      ownerUsername: r.owner_username,
+      shareRole: r.share_role,
+    }));
+
+    const sharedFolderIdSet = new Set(sharedFolders.map((f) => `${f.ownerId}:${f.id}`));
+
+    type RawSharedProj = DbProjectRow & { owner_id: string; owner_username: string; share_role: ShareRole };
+    const sharedProjMap = new Map<string, ReturnType<typeof mapSharedProj>>();
+    const mapSharedProj = (r: RawSharedProj) => ({
+      id: r.id,
+      name: r.name,
+      color: r.color,
+      emoji: r.emoji ?? null,
+      folderId:
+        r.folder_id && sharedFolderIdSet.has(`${r.owner_id}:${r.folder_id}`)
+          ? r.folder_id
+          : null,
       isFavorite: Boolean(r.is_favorite),
       isInbox: false,
       viewMode: r.board_layout === 'workflow' ? 'workflow' : r.view_mode,
@@ -834,11 +938,31 @@ export async function handleSyncRoute(
       ownerId: r.owner_id,
       ownerUsername: r.owner_username,
       shareRole: r.share_role,
-    }));
+    });
 
-    const sharedSections = (
-      (sharedSecRes.results ?? []) as Array<DbSectionRow & { project_owner_id: string }>
-    ).map((r) => ({
+    for (const r of [
+      ...((sharedProjRes.results ?? []) as RawSharedProj[]),
+      ...((folderSharedProjRes.results ?? []) as RawSharedProj[]),
+    ]) {
+      const mapped = mapSharedProj(r);
+      const key = `${r.owner_id}:${r.id}`;
+      const prev = sharedProjMap.get(key);
+      if (!prev || (prev.shareRole === 'viewer' && mapped.shareRole === 'editor')) {
+        sharedProjMap.set(key, mapped);
+      }
+    }
+    const sharedProjects = Array.from(sharedProjMap.values());
+
+    type RawSharedSec = DbSectionRow & { project_owner_id: string };
+    const sharedSecMap = new Map<string, RawSharedSec>();
+    for (const r of [
+      ...((sharedSecRes.results ?? []) as RawSharedSec[]),
+      ...((folderSharedSecRes.results ?? []) as RawSharedSec[]),
+    ]) {
+      sharedSecMap.set(`${r.project_owner_id}:${r.id}`, r);
+    }
+
+    const sharedSections = Array.from(sharedSecMap.values()).map((r) => ({
       id: r.id,
       projectId: r.project_id,
       projectOwnerId: r.project_owner_id,
@@ -850,9 +974,16 @@ export async function handleSyncRoute(
       deletedAt: null,
     }));
 
-    const sharedTasks = (
-      (sharedTaskRes.results ?? []) as Array<DbTaskRow & { project_owner_id: string }>
-    ).map((r) => {
+    type RawSharedTask = DbTaskRow & { project_owner_id: string };
+    const sharedTaskMap = new Map<string, RawSharedTask>();
+    for (const r of [
+      ...((sharedTaskRes.results ?? []) as RawSharedTask[]),
+      ...((folderSharedTaskRes.results ?? []) as RawSharedTask[]),
+    ]) {
+      sharedTaskMap.set(`${r.project_owner_id}:${r.id}`, r);
+    }
+
+    const sharedTasks = Array.from(sharedTaskMap.values()).map((r) => {
       let recurrence = null;
       if (r.recurrence_json) {
         try {
@@ -889,6 +1020,7 @@ export async function handleSyncRoute(
       id: r.id,
       name: r.name,
       color: r.color,
+      emoji: r.emoji ?? null,
       folderId: r.folder_id ?? null,
       isFavorite: Boolean(r.is_favorite),
       isInbox: Boolean(r.is_inbox),
@@ -974,6 +1106,7 @@ export async function handleSyncRoute(
       id: r.id,
       name: r.name,
       color: r.color,
+      emoji: r.emoji ?? null,
       collapsed: Boolean(r.collapsed),
       order: r.sort_order,
       createdAt: r.created_at,
@@ -1043,10 +1176,12 @@ export async function handleSyncRoute(
         habits,
         habitCheckIns,
         sharedCounts,
+        sharedFolderCounts,
         shared: {
           projects: sharedProjects,
           sections: sharedSections,
           tasks: sharedTasks,
+          folders: sharedFolders,
         },
       }),
       auth.refreshedCookie
@@ -1093,18 +1228,30 @@ export async function handleSyncRoute(
 
     const verifyEditorAccess = async (ownerId: string, projectId: string): Promise<boolean> => {
       const row = await env.DB.prepare(
-        `SELECT ps.role
-         FROM project_shares ps
-         INNER JOIN user_projects p
-           ON p.user_id = ps.project_owner_id AND p.id = ps.project_id
-         INNER JOIN users u
-           ON u.id = ps.project_owner_id
-         WHERE ps.project_owner_id = ? AND ps.project_id = ? AND ps.shared_with_user_id = ?
-           AND ps.role = 'editor' AND p.deleted_at IS NULL AND p.is_inbox = 0 AND u.status = 'active'
+        `SELECT 1 AS ok
+         FROM user_projects p
+         INNER JOIN users u ON u.id = p.user_id
+         WHERE p.user_id = ? AND p.id = ? AND p.deleted_at IS NULL AND p.is_inbox = 0 AND u.status = 'active'
+           AND (
+             EXISTS (
+               SELECT 1 FROM project_shares ps
+               WHERE ps.project_owner_id = p.user_id AND ps.project_id = p.id
+                 AND ps.shared_with_user_id = ? AND ps.role = 'editor'
+             )
+             OR (
+               p.folder_id IS NOT NULL AND EXISTS (
+                 SELECT 1 FROM folder_shares fs
+                 INNER JOIN user_folders f
+                   ON f.user_id = fs.folder_owner_id AND f.id = fs.folder_id
+                 WHERE fs.folder_owner_id = p.user_id AND fs.folder_id = p.folder_id
+                   AND fs.shared_with_user_id = ? AND fs.role = 'editor' AND f.deleted_at IS NULL
+               )
+             )
+           )
          LIMIT 1`
       )
-        .bind(ownerId, projectId, userId)
-        .first<{ role: ShareRole }>();
+        .bind(ownerId, projectId, userId, userId)
+        .first<{ ok: number }>();
       return Boolean(row);
     };
 
@@ -1148,9 +1295,12 @@ export async function handleSyncRoute(
             }
           } else {
             const anyEditor = await env.DB.prepare(
-              `SELECT 1 FROM project_shares WHERE project_owner_id = ? AND shared_with_user_id = ? AND role = 'editor' LIMIT 1`
+              `SELECT 1 FROM project_shares WHERE project_owner_id = ? AND shared_with_user_id = ? AND role = 'editor'
+               UNION ALL
+               SELECT 1 FROM folder_shares WHERE folder_owner_id = ? AND shared_with_user_id = ? AND role = 'editor'
+               LIMIT 1`
             )
-              .bind(targetOwnerId, userId)
+              .bind(targetOwnerId, userId, targetOwnerId, userId)
               .first();
             if (!anyEditor) {
               return withRefreshedCookie(
@@ -1189,6 +1339,21 @@ export async function handleSyncRoute(
         return jsonResponse({ error: 'Uno o più elementi di sincronizzazione non sono validi.' }, { status: 400 });
       }
       statements.push(stmt);
+
+      // If owner deletes a folder, clean up its shares
+      if (
+        targetOwnerId === userId &&
+        rawItem.entityType === 'folder' &&
+        rawItem.deletedAt !== undefined &&
+        rawItem.deletedAt !== null
+      ) {
+        statements.push(
+          env.DB.prepare(`DELETE FROM folder_shares WHERE folder_owner_id = ? AND folder_id = ?`).bind(
+            userId,
+            rawItem.id
+          )
+        );
+      }
 
       // If owner deletes a project, clean up its shares, invites, and public links
       if (

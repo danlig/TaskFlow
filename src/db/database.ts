@@ -533,6 +533,7 @@ export async function restoreTaskDueDates(
 export async function createProject(input: {
   name: string;
   color: string;
+  emoji?: string | null;
   folderId?: string | null;
   isFavorite?: boolean;
   viewMode?: 'list' | 'board' | 'workflow';
@@ -544,6 +545,7 @@ export async function createProject(input: {
     id: createId(),
     name: input.name.trim(),
     color: input.color,
+    emoji: input.emoji ?? null,
     folderId: input.folderId ?? null,
     isFavorite: input.isFavorite ?? false,
     isInbox: false,
@@ -1008,7 +1010,11 @@ export async function bulkDeleteTasks(ids: string[]): Promise<Task[]> {
 
 /* ==================== PROJECT FOLDERS ==================== */
 
-export async function createFolder(input: { name: string; color: string }): Promise<ProjectFolder> {
+export async function createFolder(input: {
+  name: string;
+  color: string;
+  emoji?: string | null;
+}): Promise<ProjectFolder> {
   const now = Date.now();
   const all = await db.folders.toArray();
   const maxOrder = all.reduce((m, f) => Math.max(m, f.order), -1);
@@ -1016,6 +1022,7 @@ export async function createFolder(input: { name: string; color: string }): Prom
     id: createId(),
     name: input.name.trim(),
     color: input.color,
+    emoji: input.emoji ?? null,
     collapsed: false,
     order: maxOrder + 1,
     createdAt: now,
@@ -1031,19 +1038,32 @@ export async function createFolder(input: { name: string; color: string }): Prom
 
 export async function updateFolder(id: string, changes: Partial<ProjectFolder>): Promise<void> {
   const now = Date.now();
+  let updatedShared = false;
   await db.transaction('rw', db.folders, db.syncOutbox, async () => {
+    const existing = await db.folders.get(id);
+    if (!existing) return;
+    if (existing.shareRole && existing.shareRole !== 'owner') {
+      if (changes.collapsed !== undefined && Object.keys(changes).length === 1) {
+        await db.folders.update(id, { collapsed: changes.collapsed });
+        updatedShared = true;
+      }
+      return;
+    }
     const count = await db.folders.update(id, { ...changes, updatedAt: now, isSample: false });
     if (count > 0) {
       await recordOutbox('folder', id, 'upsert', now);
     }
   });
-  notifyLocalMutation();
+  if (!updatedShared) {
+    notifyLocalMutation();
+  }
 }
 
 export async function deleteFolder(id: string): Promise<void> {
   const now = Date.now();
   await db.transaction('rw', db.folders, db.projects, db.syncOutbox, async () => {
     const folder = await db.folders.get(id);
+    if (!folder || (folder.shareRole && folder.shareRole !== 'owner')) return;
     const memberProjects = await db.projects.filter((p) => p.folderId === id).toArray();
     for (const p of memberProjects) {
       if (!p.shareRole || p.shareRole === 'owner') {
@@ -1052,11 +1072,89 @@ export async function deleteFolder(id: string): Promise<void> {
       }
     }
     await db.folders.delete(id);
-    if (folder && !folder.isSample) {
+    if (!folder.isSample) {
       await recordOutbox('folder', id, 'delete', now);
     }
   });
   notifyLocalMutation();
+}
+
+export async function removeSharedFolderLocally(folderId: string): Promise<void> {
+  await db.transaction('rw', db.folders, db.projects, db.sections, db.tasks, db.syncOutbox, async () => {
+    const folder = await db.folders.get(folderId);
+    if (!folder || !folder.shareRole || folder.shareRole === 'owner') return;
+
+    const childProjs = await db.projects
+      .filter((p) => p.folderId === folderId && Boolean(p.shareRole && p.shareRole !== 'owner'))
+      .toArray();
+    for (const p of childProjs) {
+      const secs = await db.sections.where('projectId').equals(p.id).toArray();
+      const tks = await db.tasks.where('projectId').equals(p.id).toArray();
+      await db.tasks.where('projectId').equals(p.id).delete();
+      await db.sections.where('projectId').equals(p.id).delete();
+      await db.projects.delete(p.id);
+      for (const s of secs) await db.syncOutbox.delete(`section:${s.id}`);
+      for (const t of tks) await db.syncOutbox.delete(`task:${t.id}`);
+    }
+    await db.folders.delete(folderId);
+  });
+}
+
+export async function bulkUpdateProjects(ids: string[], changes: Partial<Project>): Promise<number> {
+  if (ids.length === 0) return 0;
+  const now = Date.now();
+  let updated = 0;
+
+  await db.transaction('rw', db.projects, db.syncOutbox, async () => {
+    for (const id of ids) {
+      if (id === INBOX_PROJECT_ID) continue;
+      const existing = await db.projects.get(id);
+      if (!existing || (existing.shareRole && existing.shareRole !== 'owner')) continue;
+      const count = await db.projects.update(id, { ...changes, updatedAt: now, isSample: false });
+      if (count > 0) {
+        updated += 1;
+        await recordOutbox('project', id, 'upsert', now);
+      }
+    }
+  });
+
+  if (updated > 0) notifyLocalMutation();
+  return updated;
+}
+
+export async function bulkDeleteProjectsCascade(ids: string[]): Promise<number> {
+  if (ids.length === 0) return 0;
+  const now = Date.now();
+  let deletedCount = 0;
+
+  await db.transaction('rw', db.projects, db.sections, db.tasks, db.syncOutbox, async () => {
+    for (const id of ids) {
+      if (id === INBOX_PROJECT_ID) continue;
+      const proj = await db.projects.get(id);
+      if (!proj || (proj.shareRole && proj.shareRole !== 'owner')) continue;
+
+      const projectTasks = await db.tasks.where('projectId').equals(id).toArray();
+      const projectSections = await db.sections.where('projectId').equals(id).toArray();
+
+      await db.tasks.where('projectId').equals(id).delete();
+      await db.sections.where('projectId').equals(id).delete();
+      await db.projects.delete(id);
+      deletedCount += 1;
+
+      for (const t of projectTasks) {
+        if (!t.isSample) await recordOutbox('task', t.id, 'delete', now);
+      }
+      for (const s of projectSections) {
+        if (!s.isSample) await recordOutbox('section', s.id, 'delete', now);
+      }
+      if (!proj.isSample) {
+        await recordOutbox('project', id, 'delete', now);
+      }
+    }
+  });
+
+  if (deletedCount > 0) notifyLocalMutation();
+  return deletedCount;
 }
 
 /* ==================== HABIT TRACKER ==================== */

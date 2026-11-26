@@ -47,6 +47,22 @@ async function assertOwnedProject(
   return row ?? null;
 }
 
+async function assertOwnedFolder(
+  env: Env,
+  userId: string,
+  folderId: string
+): Promise<{ id: string; name: string } | null> {
+  if (!folderId) return null;
+  const row = await env.DB.prepare(
+    `SELECT id, name FROM user_folders
+     WHERE user_id = ? AND id = ? AND deleted_at IS NULL
+     LIMIT 1`
+  )
+    .bind(userId, folderId)
+    .first<{ id: string; name: string }>();
+  return row ?? null;
+}
+
 function isValidShareRole(role: unknown): role is ShareRole {
   return role === 'editor' || role === 'viewer';
 }
@@ -294,6 +310,210 @@ export async function handleSharesRoute(
       }),
       auth.refreshedCookie
     );
+  }
+
+  if (pathname.startsWith('/api/folders/')) {
+    const auth = await authenticateRequest(request, env);
+    if (!auth) {
+      return jsonResponse({ error: 'Autenticazione richiesta.' }, { status: 401 });
+    }
+
+    const leaveFolderMatch = pathname.match(/^\/api\/folders\/([^/]+)\/leave$/);
+    if (leaveFolderMatch && request.method === 'POST') {
+      const folderId = decodeURIComponent(leaveFolderMatch[1]);
+      const bodyRes = await readJsonBody<{ ownerId?: unknown }>(request, SHARE_BODY_MAX_BYTES);
+      if (!bodyRes.ok) return withRefreshedCookie(bodyRes.response, auth.refreshedCookie);
+
+      const ownerId = typeof bodyRes.data.ownerId === 'string' ? bodyRes.data.ownerId.trim() : '';
+      if (!ownerId) {
+        return withRefreshedCookie(
+          jsonResponse({ error: 'Proprietario cartella mancante.' }, { status: 400 }),
+          auth.refreshedCookie
+        );
+      }
+
+      await env.DB.prepare(
+        `DELETE FROM folder_shares
+         WHERE folder_owner_id = ? AND folder_id = ? AND shared_with_user_id = ?`
+      )
+        .bind(ownerId, folderId, auth.user.id)
+        .run();
+
+      return withRefreshedCookie(jsonResponse({ ok: true }), auth.refreshedCookie);
+    }
+
+    const folderSharesMatch = pathname.match(/^\/api\/folders\/([^/]+)\/shares$/);
+    if (folderSharesMatch) {
+      const folderId = decodeURIComponent(folderSharesMatch[1]);
+      const owned = await assertOwnedFolder(env, auth.user.id, folderId);
+      if (!owned) {
+        return withRefreshedCookie(
+          jsonResponse({ error: 'Cartella non trovata o non condivisibile.' }, { status: 404 }),
+          auth.refreshedCookie
+        );
+      }
+
+      if (request.method === 'GET') {
+        const collabRes = await env.DB.prepare(
+          `SELECT s.shared_with_user_id AS user_id, u.username, s.role, s.created_at
+           FROM folder_shares s
+           INNER JOIN users u ON u.id = s.shared_with_user_id
+           WHERE s.folder_owner_id = ? AND s.folder_id = ? AND u.status = 'active'
+           ORDER BY s.created_at ASC`
+        )
+          .bind(auth.user.id, folderId)
+          .all<{ user_id: string; username: string; role: ShareRole; created_at: number }>();
+
+        return withRefreshedCookie(
+          jsonResponse({
+            collaborators: (collabRes.results ?? []).map((r) => ({
+              userId: r.user_id,
+              username: r.username,
+              role: r.role,
+              createdAt: r.created_at,
+            })),
+          }),
+          auth.refreshedCookie
+        );
+      }
+
+      if (request.method === 'POST') {
+        const bodyRes = await readJsonBody<{ username?: unknown; role?: unknown }>(
+          request,
+          SHARE_BODY_MAX_BYTES
+        );
+        if (!bodyRes.ok) return withRefreshedCookie(bodyRes.response, auth.refreshedCookie);
+
+        const uCheck = validateUsername(bodyRes.data.username);
+        if (!uCheck.valid) {
+          return withRefreshedCookie(jsonResponse({ error: uCheck.error }, { status: 400 }), auth.refreshedCookie);
+        }
+        if (!isValidShareRole(bodyRes.data.role)) {
+          return withRefreshedCookie(
+            jsonResponse({ error: 'Ruolo non valido (atteso editor o viewer).' }, { status: 400 }),
+            auth.refreshedCookie
+          );
+        }
+
+        const targetUser = await env.DB.prepare(
+          `SELECT id, username, status FROM users WHERE username_normalized = ? LIMIT 1`
+        )
+          .bind(uCheck.normalized)
+          .first<{ id: string; username: string; status: string }>();
+
+        if (!targetUser || targetUser.status !== 'active') {
+          return withRefreshedCookie(
+            jsonResponse({ error: 'Utente attivo non trovato.' }, { status: 404 }),
+            auth.refreshedCookie
+          );
+        }
+
+        if (targetUser.id === auth.user.id) {
+          return withRefreshedCookie(
+            jsonResponse({ error: 'Sei già il proprietario di questa cartella.' }, { status: 400 }),
+            auth.refreshedCookie
+          );
+        }
+
+        const now = Date.now();
+        await env.DB.prepare(
+          `INSERT INTO folder_shares (folder_owner_id, folder_id, shared_with_user_id, role, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(folder_owner_id, folder_id, shared_with_user_id) DO UPDATE SET
+             role = excluded.role,
+             updated_at = excluded.updated_at`
+        )
+          .bind(auth.user.id, folderId, targetUser.id, bodyRes.data.role, now, now)
+          .run();
+
+        return withRefreshedCookie(
+          jsonResponse(
+            {
+              collaborator: {
+                userId: targetUser.id,
+                username: targetUser.username,
+                role: bodyRes.data.role,
+                createdAt: now,
+              },
+            },
+            { status: 201 }
+          ),
+          auth.refreshedCookie
+        );
+      }
+    }
+
+    const folderShareTargetMatch = pathname.match(/^\/api\/folders\/([^/]+)\/shares\/([^/]+)$/);
+    if (folderShareTargetMatch) {
+      const folderId = decodeURIComponent(folderShareTargetMatch[1]);
+      const targetUserId = decodeURIComponent(folderShareTargetMatch[2]);
+      const owned = await assertOwnedFolder(env, auth.user.id, folderId);
+      if (!owned) {
+        return withRefreshedCookie(
+          jsonResponse({ error: 'Cartella non trovata.' }, { status: 404 }),
+          auth.refreshedCookie
+        );
+      }
+
+      if (request.method === 'PATCH') {
+        const bodyRes = await readJsonBody<{ role?: unknown }>(request, SHARE_BODY_MAX_BYTES);
+        if (!bodyRes.ok) return withRefreshedCookie(bodyRes.response, auth.refreshedCookie);
+        if (!isValidShareRole(bodyRes.data.role)) {
+          return withRefreshedCookie(
+            jsonResponse({ error: 'Ruolo non valido.' }, { status: 400 }),
+            auth.refreshedCookie
+          );
+        }
+
+        const now = Date.now();
+        const res = await env.DB.prepare(
+          `UPDATE folder_shares SET role = ?, updated_at = ?
+           WHERE folder_owner_id = ? AND folder_id = ? AND shared_with_user_id = ?`
+        )
+          .bind(bodyRes.data.role, now, auth.user.id, folderId, targetUserId)
+          .run();
+
+        if ((res.meta?.changes ?? 0) === 0) {
+          return withRefreshedCookie(
+            jsonResponse({ error: 'Collaboratore non trovato.' }, { status: 404 }),
+            auth.refreshedCookie
+          );
+        }
+        return withRefreshedCookie(jsonResponse({ ok: true }), auth.refreshedCookie);
+      }
+
+      if (request.method === 'DELETE') {
+        await env.DB.prepare(
+          `DELETE FROM folder_shares
+           WHERE folder_owner_id = ? AND folder_id = ? AND shared_with_user_id = ?`
+        )
+          .bind(auth.user.id, folderId, targetUserId)
+          .run();
+        return withRefreshedCookie(jsonResponse({ ok: true }), auth.refreshedCookie);
+      }
+    }
+
+    const makeFolderPrivateMatch = pathname.match(/^\/api\/folders\/([^/]+)\/make-private$/);
+    if (makeFolderPrivateMatch && request.method === 'POST') {
+      const folderId = decodeURIComponent(makeFolderPrivateMatch[1]);
+      const owned = await assertOwnedFolder(env, auth.user.id, folderId);
+      if (!owned) {
+        return withRefreshedCookie(
+          jsonResponse({ error: 'Cartella non trovata.' }, { status: 404 }),
+          auth.refreshedCookie
+        );
+      }
+
+      await env.DB.prepare(
+        `DELETE FROM folder_shares WHERE folder_owner_id = ? AND folder_id = ?`
+      )
+        .bind(auth.user.id, folderId)
+        .run();
+
+      return withRefreshedCookie(jsonResponse({ ok: true }), auth.refreshedCookie);
+    }
+
+    return null;
   }
 
   if (!pathname.startsWith('/api/projects/')) {

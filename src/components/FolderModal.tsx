@@ -6,9 +6,11 @@ import { BottomSheet } from './BottomSheet';
 interface FolderModalProps {
   isOpen: boolean;
   editingFolder: ProjectFolder | null;
-  onSave: (data: { name: string; color: string }) => Promise<void>;
+  onSave: (data: { name: string; color: string; emoji: string | null }) => Promise<void>;
   onClose: () => void;
 }
+
+const FOLDER_EMOJIS = ['📁', '💼', '🏠', '🎓', '🚀', '💡', '🎯', '🛠️', '📚', '❤️', '🌟', '🔥'];
 
 export const FolderModal: React.FC<FolderModalProps> = ({
   isOpen,
@@ -18,11 +20,13 @@ export const FolderModal: React.FC<FolderModalProps> = ({
 }) => {
   const [name, setName] = useState('');
   const [color, setColor] = useState(TODOIST_COLORS[7].hex);
+  const [emoji, setEmoji] = useState<string>('');
 
   useEffect(() => {
     if (isOpen) {
       setName(editingFolder?.name ?? '');
       setColor(editingFolder?.color ?? TODOIST_COLORS[7].hex);
+      setEmoji(editingFolder?.emoji ?? '');
     }
   }, [isOpen, editingFolder]);
 
@@ -31,7 +35,7 @@ export const FolderModal: React.FC<FolderModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    await onSave({ name: name.trim(), color });
+    await onSave({ name: name.trim(), color, emoji: emoji.trim() || null });
     onClose();
   };
 
@@ -72,6 +76,47 @@ export const FolderModal: React.FC<FolderModalProps> = ({
               placeholder="Es. Clienti, Università, Personale..."
               className="w-full rounded-lg border border-[#DDDDDD] bg-transparent px-3 py-2.5 text-base outline-none focus:border-[#DC4C3E] sm:py-2 sm:text-sm dark:border-[#3A3A3A]"
             />
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[#555555] dark:text-[#BBBBBB]">
+              Emoji (opzionale)
+            </label>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setEmoji('')}
+                className={`rounded-lg border px-2 py-1 text-xs ${
+                  !emoji
+                    ? 'border-[#DC4C3E] bg-[#DC4C3E]/10 font-semibold text-[#DC4C3E]'
+                    : 'border-[#E0E0E0] text-[#666666] dark:border-[#3A3A3A] dark:text-[#AAAAAA]'
+                }`}
+              >
+                Nessuna
+              </button>
+              {FOLDER_EMOJIS.map((em) => (
+                <button
+                  key={em}
+                  type="button"
+                  onClick={() => setEmoji(em)}
+                  className={`flex h-8 w-8 items-center justify-center rounded-lg border text-base ${
+                    emoji === em
+                      ? 'border-[#DC4C3E] bg-[#DC4C3E]/10'
+                      : 'border-[#E5E5E5] hover:bg-[#F5F5F5] dark:border-[#3A3A3A] dark:hover:bg-[#333333]'
+                  }`}
+                >
+                  {em}
+                </button>
+              ))}
+              <input
+                type="text"
+                maxLength={8}
+                value={emoji}
+                onChange={(e) => setEmoji(e.target.value)}
+                placeholder="Altra..."
+                className="w-20 rounded-lg border border-[#DDDDDD] bg-transparent px-2 py-1 text-center text-sm outline-none focus:border-[#DC4C3E] dark:border-[#3A3A3A]"
+              />
+            </div>
           </div>
 
           <div>

@@ -47,6 +47,7 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     view_mode TEXT NOT NULL CHECK (view_mode IN ('list', 'board')),
     board_layout TEXT,
     folder_id TEXT,
+    emoji TEXT,
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
@@ -156,6 +157,7 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     id TEXT NOT NULL,
     name TEXT NOT NULL,
     color TEXT NOT NULL,
+    emoji TEXT,
     collapsed INTEGER NOT NULL DEFAULT 0,
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
@@ -165,6 +167,16 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     PRIMARY KEY (user_id, id)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_user_folders_sync ON user_folders(user_id, sync_seq)`,
+  `CREATE TABLE IF NOT EXISTS folder_shares (
+    folder_owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    folder_id TEXT NOT NULL,
+    shared_with_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('editor', 'viewer')),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (folder_owner_id, folder_id, shared_with_user_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_folder_shares_recipient ON folder_shares(shared_with_user_id)`,
   `CREATE TABLE IF NOT EXISTS user_habits (
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     id TEXT NOT NULL,
@@ -241,6 +253,15 @@ export async function ensureDatabaseSchema(db: D1Database): Promise<void> {
       }
       if (!existingProjCols.has('folder_id')) {
         alterStmts.push(db.prepare(`ALTER TABLE user_projects ADD COLUMN folder_id TEXT`));
+      }
+      if (!existingProjCols.has('emoji')) {
+        alterStmts.push(db.prepare(`ALTER TABLE user_projects ADD COLUMN emoji TEXT`));
+      }
+
+      const folderColsRes = await db.prepare(`PRAGMA table_info(user_folders)`).all<{ name: string }>();
+      const existingFolderCols = new Set((folderColsRes.results ?? []).map((c) => c.name));
+      if (!existingFolderCols.has('emoji')) {
+        alterStmts.push(db.prepare(`ALTER TABLE user_folders ADD COLUMN emoji TEXT`));
       }
 
       if (alterStmts.length > 0) {

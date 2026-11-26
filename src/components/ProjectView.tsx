@@ -22,6 +22,7 @@ import {
   ArrowRight,
   ArrowUpDown,
   Calendar,
+  CheckCheck,
   CheckCircle2,
   CheckSquare,
   ChevronDown,
@@ -168,9 +169,10 @@ const SortableListTask: React.FC<{
   onEditInline,
   onDelete,
 }) => {
+  const { selectionCount } = useTaskSelection();
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: task.id,
-    disabled: readOnly,
+    disabled: readOnly || selectionCount > 0,
   });
 
   const style: React.CSSProperties = {
@@ -225,7 +227,7 @@ const BoardCard: React.FC<{
 
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: task.id,
-    disabled: readOnly,
+    disabled: readOnly || selectionCount > 0,
   });
 
   const style: React.CSSProperties = {
@@ -382,7 +384,11 @@ const BoardCard: React.FC<{
     ]
   );
 
-  const longPress = useLongPress(openCardMenu, Boolean(isOverlay), 500);
+  const handleLongPressSelect = useCallback(
+    () => toggleSelect(task.id),
+    [task.id, toggleSelect]
+  );
+  const longPress = useLongPress(handleLongPressSelect, Boolean(isOverlay), 450);
 
   const dateInfo = formatDueDateLabel(task.dueDate, task.dueTime);
   const taskLabels = labels.filter((l) => task.labelIds.includes(l.id));
@@ -405,7 +411,7 @@ const BoardCard: React.FC<{
       }}
       onClick={(e) => {
         if (longPress.shouldSuppressClick()) return;
-        if (e.ctrlKey || e.metaKey) {
+        if (e.ctrlKey || e.metaKey || selectionCount > 0) {
           e.preventDefault();
           e.stopPropagation();
           toggleSelect(task.id);
@@ -989,6 +995,23 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     openContextMenu(x, y, items, col.title);
   };
 
+  const handleCompleteAllInProgress = async () => {
+    if (isReadOnly) return;
+    const targets = tasksByWorkflowCol.in_progress;
+    if (targets.length === 0) return;
+    const results = await bulkCompleteTasks(targets.map((t) => t.id));
+    if (results.length > 0) {
+      showToast({
+        message: `${results.length} attività completate da "In corso"`,
+        onUndo: async () => {
+          for (const res of results) {
+            await undoToggleCompletion(res);
+          }
+        },
+      });
+    }
+  };
+
   const openWorkflowColumnMenu = (
     col: { status: KanbanStatus; title: string },
     colTasks: Task[],
@@ -1006,6 +1029,15 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     ];
 
     if (!isReadOnly) {
+      if (col.status === 'in_progress' && colTasks.length > 0) {
+        items.push({
+          type: 'action',
+          id: 'complete-all-wf',
+          label: `Completa tutte (${colTasks.length})`,
+          icon: <CheckCheck className="h-3.5 w-3.5 text-[#058527]" />,
+          onSelect: () => void handleCompleteAllInProgress(),
+        });
+      }
       items.push({
         type: 'action',
         id: 'sort-wf-prio',
@@ -1118,7 +1150,11 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       {/* Header progetto */}
       <div className="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-3 px-4 pt-3 pb-3 sm:px-8 sm:pt-6 sm:pb-4">
         <div className="flex flex-wrap items-center gap-2.5">
-          <Hash className="hidden h-6 w-6 md:block" style={{ color: project.color }} />
+          {project.emoji ? (
+            <span className="hidden text-2xl md:inline-block">{project.emoji}</span>
+          ) : (
+            <Hash className="hidden h-6 w-6 md:block" style={{ color: project.color }} />
+          )}
           <h1 className="hidden text-2xl font-bold tracking-tight md:block">{project.name}</h1>
           {!isShared ? (
             <button
@@ -1467,7 +1503,18 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-0.5">
+                    <div className="flex items-center gap-1">
+                      {col.status === 'in_progress' && !isReadOnly && colTasks.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCompleteAllInProgress()}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#058527]/12 px-2 py-1 text-[11px] font-semibold text-[#058527] hover:bg-[#058527]/20 dark:text-[#4BB543]"
+                          title="Segna tutte le attività in corso come completate"
+                        >
+                          <CheckCheck className="h-3.5 w-3.5" />
+                          <span>Completa tutte</span>
+                        </button>
+                      )}
                       {colTasks.length > 0 && (
                         <button
                           type="button"

@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeft, Hash, PanelLeftOpen, Search } from 'lucide-react';
 import {
+  bulkDeleteProjectsCascade,
+  bulkUpdateProjects,
   createFolder,
   createHabit,
   createProject,
@@ -11,6 +13,7 @@ import {
   deleteHabitCascade,
   deleteProjectCascade,
   deleteTaskWithSubtasks,
+  removeSharedFolderLocally,
   removeSharedProjectLocally,
   rescheduleOverdueToToday,
   restoreTaskDueDates,
@@ -28,7 +31,7 @@ import { clearSampleData, ensureInitialized } from './db/seed';
 import { AuthSyncProvider, useAuthSync } from './context/AuthSyncContext';
 import { ContextMenuProvider } from './context/ContextMenuContext';
 import { PomodoroProvider, usePomodoro } from './context/PomodoroContext';
-import { TaskSelectionProvider } from './context/TaskSelectionContext';
+import { TaskSelectionProvider, useTaskSelection } from './context/TaskSelectionContext';
 import { useToast, ToastProvider } from './context/ToastContext';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { usePwaInstall } from './hooks/usePwaInstall';
@@ -50,6 +53,7 @@ import { AdminModal } from './components/AdminModal';
 import { BulkActionBar } from './components/BulkActionBar';
 import { CalendarView } from './components/CalendarView';
 import { CompletedView } from './components/CompletedView';
+import { EisenhowerView } from './components/EisenhowerView';
 import { FiltersLabelsView } from './components/FiltersLabelsView';
 import { FolderModal } from './components/FolderModal';
 import { HabitDetailModal } from './components/HabitDetailModal';
@@ -67,6 +71,7 @@ import { PublicProjectView } from './components/PublicProjectView';
 import { QuickAddModal } from './components/QuickAddModal';
 import { SearchModal } from './components/SearchModal';
 import { SettingsModal } from './components/SettingsModal';
+import { ShareFolderModal } from './components/ShareFolderModal';
 import { ShareProjectModal } from './components/ShareProjectModal';
 import { Sidebar } from './components/Sidebar';
 import { TaskDetailModal } from './components/TaskDetailModal';
@@ -76,7 +81,8 @@ import { UpcomingView } from './components/UpcomingView';
 const MainShell: React.FC = () => {
   const { showToast } = useToast();
   const { user, authLoading, syncNow } = useAuthSync();
-  const { setPanelOpen: setPomodoroOpen, setHabitAutoLogHandler } = usePomodoro();
+  const { panelOpen: pomodoroOpen, setPanelOpen: setPomodoroOpen, setHabitAutoLogHandler } = usePomodoro();
+  const { selectionCount: taskSelectionCount, clearSelection: clearTaskSelection } = useTaskSelection();
   const { theme, cycleTheme } = useTheme();
   const { canInstall, promptInstall } = usePwaInstall();
   useTaskNotifications();
@@ -108,6 +114,8 @@ const MainShell: React.FC = () => {
   const [adminOpen, setAdminOpen] = useState(false);
   const [joinProjectOpen, setJoinProjectOpen] = useState(false);
   const [shareProjectId, setShareProjectId] = useState<string | null>(null);
+  const [shareFolderId, setShareFolderId] = useState<string | null>(null);
+  const [selectedProjectIds, setSelectedProjectIds] = useState<Set<string>>(() => new Set());
   const [projectModalOpen, setProjectModalOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [defaultProjectFolderId, setDefaultProjectFolderId] = useState<string | null>(null);
@@ -211,6 +219,16 @@ const MainShell: React.FC = () => {
     [shareProjectId, projects]
   );
 
+  const shareFolder = useMemo(
+    () => (shareFolderId ? folders.find((f) => f.id === shareFolderId) ?? null : null),
+    [shareFolderId, folders]
+  );
+
+  const shareFolderProjects = useMemo(
+    () => (shareFolderId ? projects.filter((p) => p.folderId === shareFolderId) : []),
+    [shareFolderId, projects]
+  );
+
   const subtaskStatsByParent = useMemo(() => {
     const map = new Map<string, { total: number; completed: number }>();
     for (const t of tasks) {
@@ -255,6 +273,24 @@ const MainShell: React.FC = () => {
     setQuickAddOpen(true);
   }, []);
 
+  const hasOpenModal =
+    quickAddOpen ||
+    searchOpen ||
+    modeSwitcherOpen ||
+    settingsOpen ||
+    accountOpen ||
+    adminOpen ||
+    joinProjectOpen ||
+    Boolean(shareProjectId) ||
+    Boolean(shareFolderId) ||
+    projectModalOpen ||
+    folderModalOpen ||
+    habitModalOpen ||
+    Boolean(detailHabitId) ||
+    Boolean(habitNotePrompt) ||
+    Boolean(detailTaskId) ||
+    pomodoroOpen;
+
   const closeAllModals = useCallback(() => {
     setQuickAddOpen(false);
     setSearchOpen(false);
@@ -264,6 +300,7 @@ const MainShell: React.FC = () => {
     setAdminOpen(false);
     setJoinProjectOpen(false);
     setShareProjectId(null);
+    setShareFolderId(null);
     setProjectModalOpen(false);
     setFolderModalOpen(false);
     setHabitModalOpen(false);
@@ -273,11 +310,24 @@ const MainShell: React.FC = () => {
     setPomodoroOpen(false);
   }, [setPomodoroOpen]);
 
+  const handleEscape = useCallback(() => {
+    if (hasOpenModal) {
+      closeAllModals();
+      return;
+    }
+    if (taskSelectionCount > 0) {
+      clearTaskSelection();
+    }
+    if (selectedProjectIds.size > 0) {
+      setSelectedProjectIds(new Set());
+    }
+  }, [clearTaskSelection, closeAllModals, hasOpenModal, selectedProjectIds.size, taskSelectionCount]);
+
   useKeyboardShortcuts({
     onQuickAdd: openQuickAddDefault,
     onSearch: () => setSearchOpen(true),
     onModeSwitcher: () => setModeSwitcherOpen(true),
-    onEscape: closeAllModals,
+    onEscape: handleEscape,
   });
 
   const handleCreateTask = async (values: TaskComposerValues) => {
@@ -373,6 +423,77 @@ const MainShell: React.FC = () => {
     }
   };
 
+  const handleLeaveSharedFolder = async (folder: ProjectFolder) => {
+    if (!folder.ownerId) return;
+    if (!window.confirm(`Lasciare la cartella condivisa "${folder.name}"?`)) return;
+    try {
+      await api.leaveSharedFolder(folder.id, folder.ownerId);
+      const childIds = new Set(
+        projects.filter((p) => p.folderId === folder.id && p.shareRole && p.shareRole !== 'owner').map((p) => p.id)
+      );
+      await removeSharedFolderLocally(folder.id);
+      if (activeView.type === 'project' && childIds.has(activeView.projectId)) {
+        setActiveView({ type: 'today' });
+      }
+      showToast({ message: `Hai lasciato la cartella "${folder.name}"` });
+    } catch (err) {
+      showToast({
+        message: err instanceof Error ? err.message : 'Errore nel lasciare la cartella',
+      });
+    }
+  };
+
+  const toggleSelectProject = (projectId: string) => {
+    setSelectedProjectIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(projectId)) next.delete(projectId);
+      else next.add(projectId);
+      return next;
+    });
+  };
+
+  const handleBulkMoveProjectsToFolder = async (projectIds: string[], folderId: string | null) => {
+    const count = await bulkUpdateProjects(projectIds, { folderId });
+    setSelectedProjectIds(new Set());
+    if (count > 0) {
+      showToast({
+        message: folderId
+          ? `${count} progetti spostati nella cartella`
+          : `${count} progetti rimossi dalla cartella`,
+      });
+    }
+  };
+
+  const handleBulkToggleFavoriteProjects = async (projectIds: string[]) => {
+    const selected = projects.filter((p) => projectIds.includes(p.id));
+    if (selected.length === 0) return;
+    const allFav = selected.every((p) => p.isFavorite);
+    const count = await bulkUpdateProjects(projectIds, { isFavorite: !allFav });
+    setSelectedProjectIds(new Set());
+    if (count > 0) {
+      showToast({
+        message: allFav
+          ? `${count} progetti rimossi dai preferiti`
+          : `${count} progetti aggiunti ai preferiti`,
+      });
+    }
+  };
+
+  const handleBulkDeleteProjects = async (projectIds: string[]) => {
+    if (projectIds.length === 0) return;
+    if (!window.confirm(`Eliminare ${projectIds.length} progetti selezionati e tutte le relative attività?`)) {
+      return;
+    }
+    const deletedCount = await bulkDeleteProjectsCascade(projectIds);
+    if (activeView.type === 'project' && projectIds.includes(activeView.projectId)) {
+      setActiveView({ type: 'today' });
+    }
+    setSelectedProjectIds(new Set());
+    if (deletedCount > 0) {
+      showToast({ message: `${deletedCount} progetti eliminati` });
+    }
+  };
+
   const mobileHeader = useMemo(() => {
     switch (activeView.type) {
       case 'today':
@@ -383,6 +504,8 @@ const MainShell: React.FC = () => {
         return { title: 'Prossimi' };
       case 'calendar':
         return { title: 'Calendario' };
+      case 'eisenhower':
+        return { title: 'Matrice Eisenhower' };
       case 'habits':
         return { title: 'Abitudini' };
       case 'filters-labels':
@@ -391,7 +514,11 @@ const MainShell: React.FC = () => {
         return { title: 'Completati' };
       case 'project': {
         const proj = projects.find((p) => p.id === activeView.projectId);
-        return { title: proj?.name ?? 'Progetto', projectColor: proj?.color };
+        return {
+          title: proj?.name ?? 'Progetto',
+          projectColor: proj?.color,
+          projectEmoji: proj?.emoji ?? null,
+        };
       }
       case 'filter': {
         const flt = filters.find((f) => f.id === activeView.filterId);
@@ -494,6 +621,18 @@ const MainShell: React.FC = () => {
               setQuickAddDueTimeOverride(dueTime);
               setQuickAddOpen(true);
             }}
+          />
+        );
+      case 'eisenhower':
+        return (
+          <EisenhowerView
+            tasks={tasks}
+            projects={projects}
+            sections={sections}
+            labels={labels}
+            onCreateTask={handleCreateTask}
+            onToggleComplete={handleToggleComplete}
+            onOpenDetail={(t) => setDetailTaskId(t.id)}
           />
         );
       case 'habits':
@@ -609,22 +748,6 @@ const MainShell: React.FC = () => {
     }
   };
 
-  const hasOpenModal =
-    quickAddOpen ||
-    searchOpen ||
-    modeSwitcherOpen ||
-    settingsOpen ||
-    accountOpen ||
-    adminOpen ||
-    joinProjectOpen ||
-    Boolean(shareProjectId) ||
-    projectModalOpen ||
-    folderModalOpen ||
-    habitModalOpen ||
-    Boolean(detailHabitId) ||
-    Boolean(habitNotePrompt) ||
-    Boolean(detailTaskId);
-
   return (
     <div className="flex h-[100dvh] w-screen overflow-hidden bg-white text-[#202020] dark:bg-[#1E1E1E] dark:text-[#EDEDED]">
       <Sidebar
@@ -685,9 +808,17 @@ const MainShell: React.FC = () => {
         onToggleFolderCollapse={async (folder) => {
           await updateFolder(folder.id, { collapsed: !folder.collapsed });
         }}
+        onShareFolder={(folder) => setShareFolderId(folder.id)}
+        onLeaveFolder={(folder) => void handleLeaveSharedFolder(folder)}
         onShareProject={(proj) => setShareProjectId(proj.id)}
         onLeaveProject={(proj) => void handleLeaveSharedProject(proj)}
         onOpenJoinProject={() => setJoinProjectOpen(true)}
+        selectedProjectIds={selectedProjectIds}
+        onToggleSelectProject={toggleSelectProject}
+        onClearProjectSelection={() => setSelectedProjectIds(new Set())}
+        onBulkMoveProjectsToFolder={handleBulkMoveProjectsToFolder}
+        onBulkToggleFavoriteProjects={handleBulkToggleFavoriteProjects}
+        onBulkDeleteProjects={handleBulkDeleteProjects}
         projects={projects}
         folders={folders}
         labels={labels}
@@ -710,7 +841,7 @@ const MainShell: React.FC = () => {
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Top bar: compatta su mobile con titolo vista + cerca; su desktop solo toggle sidebar */}
-        <header className="flex min-h-12 shrink-0 items-center justify-between border-b border-[#F0F0F0] bg-white px-4 pt-[env(safe-area-inset-top)] md:border-b-0 md:bg-transparent md:px-4 md:pt-0 dark:border-[#2A2A2A] dark:bg-[#1E1E1E] md:dark:bg-transparent">
+        <header className="flex min-h-14 shrink-0 items-center justify-between border-b border-[#F0F0F0] bg-white px-4 pt-[env(safe-area-inset-top)] md:min-h-12 md:border-b-0 md:bg-transparent md:px-4 md:pt-0 dark:border-[#2A2A2A] dark:bg-[#1E1E1E] md:dark:bg-transparent">
           <div className="flex min-w-0 items-center gap-2">
             {!sidebarOpen && (
               <button
@@ -728,19 +859,23 @@ const MainShell: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setActiveView({ type: 'filters-labels' })}
-                  className="-ml-2 flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#555555] active:bg-[#F2F2F2] dark:text-[#BBBBBB] dark:active:bg-[#2C2C2C]"
+                  className="-ml-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#555555] active:bg-[#F2F2F2] dark:text-[#BBBBBB] dark:active:bg-[#2C2C2C]"
                   aria-label="Indietro"
                 >
                   <ArrowLeft className="h-5 w-5" />
                 </button>
               )}
-              {mobileHeader.projectColor && (
-                <Hash
-                  className="h-5 w-5 shrink-0"
-                  style={{ color: mobileHeader.projectColor }}
-                />
+              {mobileHeader.projectEmoji ? (
+                <span className="shrink-0 text-xl leading-none">{mobileHeader.projectEmoji}</span>
+              ) : (
+                mobileHeader.projectColor && (
+                  <Hash
+                    className="h-5 w-5 shrink-0"
+                    style={{ color: mobileHeader.projectColor }}
+                  />
+                )
               )}
-              <span className="truncate text-[17px] font-bold tracking-tight">
+              <span className="truncate text-[19px] font-bold tracking-tight">
                 {mobileHeader.title}
               </span>
             </div>
@@ -750,15 +885,15 @@ const MainShell: React.FC = () => {
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="-mr-2 flex h-10 w-10 items-center justify-center rounded-full text-[#555555] active:bg-[#F2F2F2] dark:text-[#BBBBBB] dark:active:bg-[#2C2C2C]"
+              className="-mr-2 flex h-11 w-11 items-center justify-center rounded-full text-[#555555] active:bg-[#F2F2F2] dark:text-[#BBBBBB] dark:active:bg-[#2C2C2C]"
               aria-label="Cerca"
             >
-              <Search className="h-5 w-5" />
+              <Search className="h-5.5 w-5.5" />
             </button>
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto pb-[calc(84px+env(safe-area-inset-bottom))] md:pb-0">
+        <main className="flex-1 overflow-y-auto pb-[calc(92px+env(safe-area-inset-bottom))] md:pb-0">
           {renderMainView()}
         </main>
       </div>
@@ -924,6 +1059,13 @@ const MainShell: React.FC = () => {
         onSharesChanged={() => void syncNow()}
       />
 
+      <ShareFolderModal
+        folder={shareFolder}
+        folderProjects={shareFolderProjects}
+        onClose={() => setShareFolderId(null)}
+        onSharesChanged={() => void syncNow()}
+      />
+
       <JoinProjectModal
         isOpen={joinProjectOpen}
         onClose={() => setJoinProjectOpen(false)}
@@ -937,7 +1079,11 @@ const MainShell: React.FC = () => {
         onToggleComplete={handleToggleComplete}
       />
 
-      <BulkActionBar tasks={tasks} projects={projects} />
+      <BulkActionBar
+        tasks={tasks}
+        projects={projects}
+        onOpenDetail={(t) => setDetailTaskId(t.id)}
+      />
     </div>
   );
 };

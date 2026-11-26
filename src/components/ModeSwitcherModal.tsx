@@ -8,6 +8,7 @@ import {
   Flame,
   Hash,
   Inbox,
+  LayoutGrid,
   Search,
   Timer,
   X,
@@ -78,6 +79,14 @@ export const ModeSwitcherModal: React.FC<ModeSwitcherModalProps> = ({
         onSelect: () => onSelectView({ type: 'calendar' }),
       },
       {
+        id: 'mode-eisenhower',
+        label: 'Matrice di Eisenhower',
+        subtitle: 'Quadranti Urgente / Importante dinamici',
+        keywords: 'eisenhower matrice quadranti urgente importante',
+        icon: <LayoutGrid className="h-4 w-4 text-[#884DFF]" />,
+        onSelect: () => onSelectView({ type: 'eisenhower' }),
+      },
+      {
         id: 'mode-habits',
         label: 'Abitudini (Habit Tracker)',
         subtitle: 'Griglia settimanale, streak, heatmap e diario',
@@ -128,7 +137,11 @@ export const ModeSwitcherModal: React.FC<ModeSwitcherModalProps> = ({
           p.viewMode === 'workflow' ? 'Workflow' : p.viewMode === 'board' ? 'Bacheca' : 'Lista'
         }`,
         keywords: `progetto ${p.name.toLowerCase()}`,
-        icon: <Hash className="h-4 w-4" style={{ color: p.color }} />,
+        icon: p.emoji ? (
+          <span className="text-sm">{p.emoji}</span>
+        ) : (
+          <Hash className="h-4 w-4" style={{ color: p.color }} />
+        ),
         onSelect: () => onSelectView({ type: 'project', projectId: p.id }),
       }));
 

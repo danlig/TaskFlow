@@ -11,12 +11,15 @@ interface ProjectModalProps {
   onSave: (data: {
     name: string;
     color: string;
+    emoji: string | null;
     folderId: string | null;
     isFavorite: boolean;
     viewMode: 'list' | 'board' | 'workflow';
   }) => Promise<void>;
   onClose: () => void;
 }
+
+const PROJECT_EMOJIS = ['🚀', '💼', '🏠', '📚', '💡', '🎯', '💻', '🎨', '🏋️', '🛒', '✈️', '🎵'];
 
 export const ProjectModal: React.FC<ProjectModalProps> = ({
   isOpen,
@@ -28,6 +31,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
 }) => {
   const [name, setName] = useState('');
   const [color, setColor] = useState(TODOIST_COLORS[0].hex);
+  const [emoji, setEmoji] = useState('');
   const [folderId, setFolderId] = useState<string | null>(null);
   const [isFavorite, setIsFavorite] = useState(false);
   const [viewMode, setViewMode] = useState<'list' | 'board' | 'workflow'>('list');
@@ -36,6 +40,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
     if (isOpen) {
       setName(editingProject?.name ?? '');
       setColor(editingProject?.color ?? TODOIST_COLORS[0].hex);
+      setEmoji(editingProject?.emoji ?? '');
       setFolderId(editingProject ? (editingProject.folderId ?? null) : defaultFolderId);
       setIsFavorite(editingProject?.isFavorite ?? false);
       setViewMode(editingProject?.viewMode ?? 'list');
@@ -47,7 +52,14 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    await onSave({ name: name.trim(), color, folderId, isFavorite, viewMode });
+    await onSave({
+      name: name.trim(),
+      color,
+      emoji: emoji.trim() || null,
+      folderId,
+      isFavorite,
+      viewMode,
+    });
     onClose();
   };
 
@@ -106,6 +118,47 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               </select>
             </div>
           )}
+
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[#555555] dark:text-[#BBBBBB]">
+              Emoji (opzionale)
+            </label>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setEmoji('')}
+                className={`rounded-lg border px-2 py-1 text-xs ${
+                  !emoji
+                    ? 'border-[#DC4C3E] bg-[#DC4C3E]/10 font-semibold text-[#DC4C3E]'
+                    : 'border-[#E0E0E0] text-[#666666] dark:border-[#3A3A3A] dark:text-[#AAAAAA]'
+                }`}
+              >
+                Nessuna
+              </button>
+              {PROJECT_EMOJIS.map((em) => (
+                <button
+                  key={em}
+                  type="button"
+                  onClick={() => setEmoji(em)}
+                  className={`flex h-8 w-8 items-center justify-center rounded-lg border text-base ${
+                    emoji === em
+                      ? 'border-[#DC4C3E] bg-[#DC4C3E]/10'
+                      : 'border-[#E5E5E5] hover:bg-[#F5F5F5] dark:border-[#3A3A3A] dark:hover:bg-[#333333]'
+                  }`}
+                >
+                  {em}
+                </button>
+              ))}
+              <input
+                type="text"
+                maxLength={8}
+                value={emoji}
+                onChange={(e) => setEmoji(e.target.value)}
+                placeholder="Altra..."
+                className="w-20 rounded-lg border border-[#DDDDDD] bg-transparent px-2 py-1 text-center text-sm outline-none focus:border-[#DC4C3E] dark:border-[#3A3A3A]"
+              />
+            </div>
+          </div>
 
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-[#555555] dark:text-[#BBBBBB]">

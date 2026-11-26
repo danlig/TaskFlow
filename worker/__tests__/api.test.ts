@@ -1017,4 +1017,151 @@ describe('TaskFlow Worker API', () => {
     expect(pullRes.tasks[0].kanbanStatus).toBe('in_progress');
     expect(pullRes.tasks[0].estimatedMinutes).toBe(45);
   });
+
+  it('supports folder sharing, project emojis, and dynamic shared folder membership', async () => {
+    const regA = await apiReq(env, '/api/auth/register', {
+      method: 'POST',
+      body: { username: 'alice', password: 'AlicePassword123!' },
+    });
+    const cookieA = extractCookieValue(regA.headers.get('Set-Cookie'));
+    const aliceId = ((await regA.json()) as { user: { id: string } }).user.id;
+
+    await apiReq(env, '/api/auth/register', {
+      method: 'POST',
+      body: { username: 'bob', password: 'BobPassword123!' },
+    });
+    const users = ((await (await apiReq(env, '/api/admin/users', { cookie: cookieA })).json()) as {
+      users: Array<{ id: string; username: string }>;
+    }).users;
+    const bobId = users.find((u) => u.username === 'bob')!.id;
+    await apiReq(env, `/api/admin/users/${bobId}/approve`, { method: 'POST', cookie: cookieA });
+
+    const cookieB = extractCookieValue(
+      (
+        await apiReq(env, '/api/auth/login', {
+          method: 'POST',
+          body: { username: 'bob', password: 'BobPassword123!' },
+        })
+      ).headers.get('Set-Cookie')
+    );
+
+    const now = Date.now();
+    await apiReq(env, '/api/sync/push', {
+      method: 'POST',
+      cookie: cookieA,
+      body: {
+        items: [
+          {
+            entityType: 'folder',
+            id: 'fld-team',
+            updatedAt: now,
+            data: { name: 'Team Folder', color: '#14AAF5', emoji: '📁', collapsed: false, order: 0, createdAt: now },
+          },
+          {
+            entityType: 'project',
+            id: 'proj-in-fld',
+            updatedAt: now,
+            data: {
+              name: 'Roadmap',
+              color: '#DC4C3E',
+              emoji: '🚀',
+              folderId: 'fld-team',
+              isFavorite: false,
+              isInbox: false,
+              viewMode: 'list',
+              order: 1,
+              createdAt: now,
+            },
+          },
+          {
+            entityType: 'task',
+            id: 't-fld-1',
+            updatedAt: now,
+            data: {
+              title: 'Folder shared task',
+              description: '',
+              projectId: 'proj-in-fld',
+              sectionId: null,
+              parentId: null,
+              priority: 2,
+              dueDate: null,
+              dueTime: null,
+              recurrence: null,
+              labelIds: [],
+              isCompleted: false,
+              completedAt: null,
+              order: 0,
+              createdAt: now,
+            },
+          },
+        ],
+      },
+    });
+
+    const shareFld = await apiReq(env, '/api/folders/fld-team/shares', {
+      method: 'POST',
+      cookie: cookieA,
+      body: { username: 'bob', role: 'editor' },
+    });
+    expect(shareFld.status).toBe(201);
+
+    const pullBob = (await (await apiReq(env, '/api/sync?since=0', { cookie: cookieB })).json()) as {
+      shared: {
+        folders: Array<{ id: string; emoji: string | null; shareRole: string }>;
+        projects: Array<{ id: string; emoji: string | null; folderId: string | null; shareRole: string }>;
+        tasks: Array<{ id: string }>;
+      };
+    };
+    expect(pullBob.shared.folders).toHaveLength(1);
+    expect(pullBob.shared.folders[0].emoji).toBe('📁');
+    expect(pullBob.shared.projects).toHaveLength(1);
+    expect(pullBob.shared.projects[0].emoji).toBe('🚀');
+    expect(pullBob.shared.projects[0].folderId).toBe('fld-team');
+    expect(pullBob.shared.tasks.map((t) => t.id)).toEqual(['t-fld-1']);
+
+    // Editor Bob can write a task into the project inside the shared folder
+    const bobWrite = await apiReq(env, '/api/sync/push', {
+      method: 'POST',
+      cookie: cookieB,
+      body: {
+        items: [
+          {
+            entityType: 'task',
+            id: 't-fld-bob',
+            projectOwnerId: aliceId,
+            updatedAt: now + 100,
+            data: {
+              title: 'Added by Bob in shared folder',
+              description: '',
+              projectId: 'proj-in-fld',
+              sectionId: null,
+              parentId: null,
+              priority: 3,
+              dueDate: null,
+              dueTime: null,
+              recurrence: null,
+              labelIds: [],
+              isCompleted: false,
+              completedAt: null,
+              order: 1,
+              createdAt: now + 100,
+            },
+          },
+        ],
+      },
+    });
+    expect(bobWrite.status).toBe(200);
+
+    // Bob leaves folder -> no longer sees folder or its projects
+    await apiReq(env, '/api/folders/fld-team/leave', {
+      method: 'POST',
+      cookie: cookieB,
+      body: { ownerId: aliceId },
+    });
+    const pullBobAfterLeave = (await (await apiReq(env, '/api/sync?since=0', { cookie: cookieB })).json()) as {
+      shared: { folders: unknown[]; projects: unknown[] };
+    };
+    expect(pullBobAfterLeave.shared.folders).toHaveLength(0);
+    expect(pullBobAfterLeave.shared.projects).toHaveLength(0);
+  });
 });
