@@ -3,6 +3,7 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  CheckSquare,
   Copy,
   ExternalLink,
   GripVertical,
@@ -10,14 +11,16 @@ import {
   ListTree,
   Pencil,
   Repeat,
+  Square,
   Tag,
   Timer,
   Trash2,
 } from 'lucide-react';
 import { useContextMenu, useLongPress, type ContextMenuItem } from '../context/ContextMenuContext';
 import { usePomodoro } from '../context/PomodoroContext';
+import { useTaskSelection } from '../context/TaskSelectionContext';
 import { useToast } from '../context/ToastContext';
-import { duplicateTask, updateTask } from '../db/database';
+import { bulkCompleteTasks, bulkDeleteTasks, duplicateTask, restoreTasks, undoToggleCompletion, updateTask } from '../db/database';
 import { PRIORITY_CONFIG, type Label, type Priority, type Project, type Task } from '../types/todo';
 import { addDaysISO, formatDueDateLabel, getTodayISO } from '../utils/dateUtils';
 import { formatRecurrenceItalian } from '../utils/recurrence';
@@ -53,7 +56,9 @@ export const TaskItem: React.FC<TaskItemProps> = ({
   const isReadOnly = Boolean(readOnly || project?.shareRole === 'viewer');
   const { openContextMenu } = useContextMenu();
   const { startForTask } = usePomodoro();
+  const { isSelected, toggleSelect, selectedIds, selectionCount, clearSelection } = useTaskSelection();
   const { showToast } = useToast();
+  const selected = isSelected(task.id);
 
   const dateInfo = formatDueDateLabel(task.dueDate, task.dueTime);
   const dateToneClass =
@@ -83,6 +88,68 @@ export const TaskItem: React.FC<TaskItemProps> = ({
       const tomorrow = addDaysISO(today, 1);
 
       const items: ContextMenuItem[] = [
+        {
+          type: 'action',
+          id: 'select',
+          label: selected ? 'Deseleziona attività' : 'Seleziona attività (Ctrl+Click)',
+          icon: selected ? (
+            <CheckSquare className="h-3.5 w-3.5 text-[#DC4C3E]" />
+          ) : (
+            <Square className="h-3.5 w-3.5" />
+          ),
+          onSelect: () => toggleSelect(task.id),
+        },
+        ...(selectionCount > 1 && selected
+          ? [
+              {
+                type: 'action' as const,
+                id: 'bulk-complete',
+                label: `Completa selezionate (${selectionCount})`,
+                icon: <CheckCircle2 className="h-3.5 w-3.5 text-[#058527]" />,
+                onSelect: () => {
+                  const ids = Array.from(selectedIds);
+                  void bulkCompleteTasks(ids).then((res) => {
+                    clearSelection();
+                    if (res.length > 0) {
+                      showToast({
+                        message: `${res.length} attività completate`,
+                        onUndo: async () => {
+                          for (const r of res) await undoToggleCompletion(r);
+                        },
+                      });
+                    }
+                  });
+                },
+              },
+              {
+                type: 'action' as const,
+                id: 'bulk-delete',
+                label: `Elimina selezionate (${selectionCount})`,
+                icon: <Trash2 className="h-3.5 w-3.5" />,
+                danger: true,
+                onSelect: () => {
+                  const ids = Array.from(selectedIds);
+                  void bulkDeleteTasks(ids).then((deleted) => {
+                    clearSelection();
+                    if (deleted.length > 0) {
+                      showToast({
+                        message: `${deleted.length} attività eliminate`,
+                        onUndo: () => restoreTasks(deleted),
+                      });
+                    }
+                  });
+                },
+              },
+              {
+                type: 'action' as const,
+                id: 'bulk-clear',
+                label: 'Deseleziona tutto',
+                icon: <Square className="h-3.5 w-3.5" />,
+                onSelect: () => clearSelection(),
+              },
+              { type: 'divider' as const, id: 'div-bulk' },
+            ]
+          : []),
         {
           type: 'action',
           id: 'open',
@@ -183,15 +250,20 @@ export const TaskItem: React.FC<TaskItemProps> = ({
       openContextMenu(x, y, items, task.title);
     },
     [
+      clearSelection,
       isReadOnly,
       onDelete,
       onEditInline,
       onOpenDetail,
       onToggleComplete,
       openContextMenu,
+      selected,
+      selectedIds,
+      selectionCount,
       showToast,
       startForTask,
       task,
+      toggleSelect,
     ]
   );
 
@@ -292,8 +364,14 @@ export const TaskItem: React.FC<TaskItemProps> = ({
         onTouchMove={handleTouchMove}
         onTouchEnd={finishSwipe}
         onTouchCancel={finishSwipe}
-        onClick={() => {
+        onClick={(e) => {
           if (Date.now() < suppressClickUntilRef.current || longPress.shouldSuppressClick()) return;
+          if (e.ctrlKey || e.metaKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            toggleSelect(task.id);
+            return;
+          }
           onOpenDetail(task);
         }}
         style={
@@ -306,7 +384,11 @@ export const TaskItem: React.FC<TaskItemProps> = ({
                 transition: isSwiping ? 'none' : 'transform 200ms ease-out',
               }
         }
-        className={`group relative flex cursor-pointer touch-pan-y items-start gap-3 px-2.5 py-3 transition-colors hover:bg-[#FAFAFA] sm:gap-2.5 sm:px-2 sm:py-2.5 dark:hover:bg-[#252525] ${
+        className={`group relative flex cursor-pointer touch-pan-y items-start gap-3 px-2.5 py-3 transition-colors sm:gap-2.5 sm:px-2 sm:py-2.5 ${
+          selected
+            ? 'bg-[#DC4C3E]/[0.08] ring-1 ring-inset ring-[#DC4C3E]/40 dark:bg-[#DC4C3E]/15'
+            : 'hover:bg-[#FAFAFA] dark:hover:bg-[#252525]'
+        } ${
           offsetX !== 0 ? 'bg-white dark:bg-[#1E1E1E]' : ''
         }`}
       >

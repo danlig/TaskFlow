@@ -24,7 +24,15 @@ export interface AdminUserDto extends AuthUserDto {
   approvedBy: string | null;
 }
 
-export type SyncEntityType = 'project' | 'section' | 'task' | 'label' | 'filter';
+export type SyncEntityType =
+  | 'project'
+  | 'section'
+  | 'task'
+  | 'label'
+  | 'filter'
+  | 'folder'
+  | 'habit'
+  | 'habit_checkin';
 export type ShareRole = 'editor' | 'viewer';
 
 export interface SyncPushItem {

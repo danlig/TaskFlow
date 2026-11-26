@@ -1,23 +1,34 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import { TODOIST_COLORS, type Project } from '../types/todo';
+import { TODOIST_COLORS, type Project, type ProjectFolder } from '../types/todo';
 import { BottomSheet } from './BottomSheet';
 
 interface ProjectModalProps {
   isOpen: boolean;
   editingProject: Project | null;
-  onSave: (data: { name: string; color: string; isFavorite: boolean; viewMode: 'list' | 'board' | 'workflow' }) => Promise<void>;
+  folders: ProjectFolder[];
+  defaultFolderId?: string | null;
+  onSave: (data: {
+    name: string;
+    color: string;
+    folderId: string | null;
+    isFavorite: boolean;
+    viewMode: 'list' | 'board' | 'workflow';
+  }) => Promise<void>;
   onClose: () => void;
 }
 
 export const ProjectModal: React.FC<ProjectModalProps> = ({
   isOpen,
   editingProject,
+  folders,
+  defaultFolderId = null,
   onSave,
   onClose,
 }) => {
   const [name, setName] = useState('');
   const [color, setColor] = useState(TODOIST_COLORS[0].hex);
+  const [folderId, setFolderId] = useState<string | null>(null);
   const [isFavorite, setIsFavorite] = useState(false);
   const [viewMode, setViewMode] = useState<'list' | 'board' | 'workflow'>('list');
 
@@ -25,17 +36,18 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
     if (isOpen) {
       setName(editingProject?.name ?? '');
       setColor(editingProject?.color ?? TODOIST_COLORS[0].hex);
+      setFolderId(editingProject ? (editingProject.folderId ?? null) : defaultFolderId);
       setIsFavorite(editingProject?.isFavorite ?? false);
       setViewMode(editingProject?.viewMode ?? 'list');
     }
-  }, [isOpen, editingProject]);
+  }, [isOpen, editingProject, defaultFolderId]);
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
-    await onSave({ name: name.trim(), color, isFavorite, viewMode });
+    await onSave({ name: name.trim(), color, folderId, isFavorite, viewMode });
     onClose();
   };
 
@@ -74,6 +86,26 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               className="w-full rounded-lg border border-[#DDDDDD] bg-transparent px-3 py-2.5 text-base outline-none focus:border-[#DC4C3E] sm:py-2 sm:text-sm dark:border-[#3A3A3A]"
             />
           </div>
+
+          {folders.length > 0 && (
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-[#555555] dark:text-[#BBBBBB]">
+                Cartella
+              </label>
+              <select
+                value={folderId ?? ''}
+                onChange={(e) => setFolderId(e.target.value || null)}
+                className="w-full rounded-lg border border-[#DDDDDD] bg-white px-3 py-2 text-base outline-none focus:border-[#DC4C3E] sm:text-sm dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+              >
+                <option value="">Nessuna cartella</option>
+                {folders.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-[#555555] dark:text-[#BBBBBB]">

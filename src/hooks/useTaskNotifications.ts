@@ -1,11 +1,13 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { toISODate } from '../utils/dateUtils';
+import { isHabitScheduledForDate } from '../utils/habitStats';
 
 export function useTaskNotifications() {
   const settings = useLiveQuery(() => db.settings.get('default'), []);
   const enabled = Boolean(settings?.notificationsEnabled);
+  const notifiedHabitsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (!enabled) return;
@@ -39,6 +41,28 @@ export function useTaskNotifications() {
           await db.tasks.update(task.id, { notifiedAt: Date.now() });
         } catch {
           // Ignore notification errors in restricted contexts
+        }
+      }
+
+      const activeHabits = await db.habits.filter((h) => !h.archived && h.reminders.length > 0).toArray();
+      for (const habit of activeHabits) {
+        if (!isHabitScheduledForDate(habit, today)) continue;
+        if (!habit.reminders.includes(currentHHMM)) continue;
+        const key = `${habit.id}:${today}:${currentHHMM}`;
+        if (notifiedHabitsRef.current.has(key)) continue;
+
+        const checkIn = await db.habitCheckIns.get(`${habit.id}:${today}`);
+        if (checkIn?.completed) continue;
+
+        notifiedHabitsRef.current.add(key);
+        try {
+          new Notification(`${habit.icon} Promemoria abitudine · TaskFlow`, {
+            body: `${habit.name} (${currentHHMM})`,
+            icon: '/pwa-192x192.png',
+            tag: `habit-${key}`,
+          });
+        } catch {
+          // Ignore notification errors
         }
       }
     };

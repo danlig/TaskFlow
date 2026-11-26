@@ -46,6 +46,7 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     is_inbox INTEGER NOT NULL DEFAULT 0,
     view_mode TEXT NOT NULL CHECK (view_mode IN ('list', 'board')),
     board_layout TEXT,
+    folder_id TEXT,
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
@@ -150,6 +151,60 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     PRIMARY KEY (project_owner_id, project_id)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_project_public_links_token ON project_public_links(token)`,
+  `CREATE TABLE IF NOT EXISTS user_folders (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL,
+    collapsed INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    sync_seq INTEGER NOT NULL,
+    deleted_at INTEGER,
+    PRIMARY KEY (user_id, id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_user_folders_sync ON user_folders(user_id, sync_seq)`,
+  `CREATE TABLE IF NOT EXISTS user_habits (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    icon TEXT NOT NULL DEFAULT '✨',
+    color TEXT NOT NULL,
+    frequency_json TEXT NOT NULL,
+    goal_type TEXT NOT NULL CHECK (goal_type IN ('binary', 'quantitative')),
+    target_value INTEGER NOT NULL DEFAULT 1,
+    step_value INTEGER NOT NULL DEFAULT 1,
+    unit TEXT NOT NULL DEFAULT '',
+    auto_log INTEGER NOT NULL DEFAULT 0,
+    reminders_json TEXT NOT NULL DEFAULT '[]',
+    time_of_day TEXT NOT NULL DEFAULT 'anytime',
+    pomodoro_minutes INTEGER,
+    archived INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    sync_seq INTEGER NOT NULL,
+    deleted_at INTEGER,
+    PRIMARY KEY (user_id, id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_user_habits_sync ON user_habits(user_id, sync_seq)`,
+  `CREATE TABLE IF NOT EXISTS user_habit_checkins (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    habit_id TEXT NOT NULL,
+    date TEXT NOT NULL,
+    value INTEGER NOT NULL DEFAULT 0,
+    completed INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    focus_minutes INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    sync_seq INTEGER NOT NULL,
+    deleted_at INTEGER,
+    PRIMARY KEY (user_id, id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_user_habit_checkins_sync ON user_habit_checkins(user_id, sync_seq)`,
 ];
 
 const initializedDbs = new WeakSet<D1Database>();
@@ -183,6 +238,9 @@ export async function ensureDatabaseSchema(db: D1Database): Promise<void> {
       const existingProjCols = new Set((projColsRes.results ?? []).map((c) => c.name));
       if (!existingProjCols.has('board_layout')) {
         alterStmts.push(db.prepare(`ALTER TABLE user_projects ADD COLUMN board_layout TEXT`));
+      }
+      if (!existingProjCols.has('folder_id')) {
+        alterStmts.push(db.prepare(`ALTER TABLE user_projects ADD COLUMN folder_id TEXT`));
       }
 
       if (alterStmts.length > 0) {

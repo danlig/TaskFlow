@@ -39,6 +39,7 @@ interface CalendarViewProps {
   subtaskStatsByParent: Map<string, { total: number; completed: number }>;
   onToggleComplete: (task: Task) => void;
   onOpenDetail: (task: Task) => void;
+  onQuickAddAtSlot?: (dueDate: string, dueTime: string) => void;
 }
 
 const HOURS_STORAGE_KEY = 'taskflow_calendar_hours';
@@ -143,7 +144,8 @@ const DroppableTimeSlot: React.FC<{
   isoDate: string;
   hhmm: string;
   isHourStart: boolean;
-}> = ({ isoDate, hhmm, isHourStart }) => {
+  onSelectEmptySlot?: (isoDate: string, hhmm: string) => void;
+}> = ({ isoDate, hhmm, isHourStart, onSelectEmptySlot }) => {
   const { setNodeRef, isOver } = useDroppable({
     id: `slot:${isoDate}|${hhmm}`,
   });
@@ -151,13 +153,19 @@ const DroppableTimeSlot: React.FC<{
   return (
     <div
       ref={setNodeRef}
+      onClick={() => onSelectEmptySlot?.(isoDate, hhmm)}
+      title={`Crea attività alle ${hhmm}`}
       style={{ height: SLOT_HEIGHT_PX }}
-      className={`transition-colors ${
+      className={`group/slot relative cursor-pointer transition-colors hover:bg-[#DC4C3E]/[0.06] ${
         isHourStart
           ? 'border-t border-[#EEEEEE] dark:border-[#2E2E2E]'
           : 'border-t border-dashed border-[#F5F5F5] dark:border-[#272727]'
       } ${isOver ? 'bg-[#DC4C3E]/15 ring-1 ring-inset ring-[#DC4C3E]/50' : ''}`}
-    />
+    >
+      <span className="pointer-events-none absolute top-0.5 right-1.5 hidden text-[10px] font-semibold text-[#DC4C3E] group-hover/slot:inline dark:text-[#FF7A6E]">
+        + {hhmm}
+      </span>
+    </div>
   );
 };
 
@@ -346,6 +354,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   subtaskStatsByParent,
   onToggleComplete,
   onOpenDetail,
+  onQuickAddAtSlot,
 }) => {
   const { showToast } = useToast();
   const todayISO = getTodayISO();
@@ -797,6 +806,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           isoDate={iso}
                           hhmm={s.hhmm}
                           isHourStart={s.minute === 0}
+                          onSelectEmptySlot={onQuickAddAtSlot}
                         />
                       ))}
 

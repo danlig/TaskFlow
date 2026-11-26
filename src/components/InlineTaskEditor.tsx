@@ -46,6 +46,7 @@ interface InlineTaskEditorProps {
   defaultProjectId?: string;
   defaultSectionId?: string | null;
   defaultDueDate?: string | null;
+  defaultDueTime?: string | null;
   defaultKanbanStatus?: KanbanStatus | null;
   enableNlp?: boolean;
   submitLabel?: string;
@@ -62,6 +63,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
   defaultProjectId = INBOX_PROJECT_ID,
   defaultSectionId = null,
   defaultDueDate = null,
+  defaultDueTime = null,
   defaultKanbanStatus,
   enableNlp = true,
   submitLabel = 'Aggiungi attività',
@@ -149,7 +151,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
     : (parsed.dueDate ?? (manualDueDate !== undefined ? manualDueDate : defaultDueDate));
   const effectiveDueTime = touched.dueTime
     ? (manualDueTime ?? null)
-    : (parsed.dueTime ?? (manualDueTime !== undefined ? manualDueTime : null));
+    : (parsed.dueTime ?? (manualDueTime !== undefined ? manualDueTime : defaultDueTime));
   const effectiveRecurrence = touched.recurrence
     ? (manualRecurrence ?? null)
     : (parsed.recurrence ?? (manualRecurrence !== undefined ? manualRecurrence : null));
@@ -176,8 +178,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
   const currentProject = projects.find((p) => p.id === effectiveProjectId);
   const todayISO = getTodayISO();
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const submitValues = async () => {
     const finalTitle = (enableNlp ? parsed.cleanTitle : rawTitle.trim()) || rawTitle.trim();
     if (!finalTitle || saving) return;
 
@@ -200,11 +201,23 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
     }
   };
 
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitValues();
+  };
+
   const dateBadge = formatDueDateLabel(effectiveDueDate, effectiveDueTime);
 
   return (
     <form
       onSubmit={handleSubmit}
+      onKeyDown={(e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          void submitValues();
+        }
+      }}
       className="rounded-xl border border-[#DDDDDD] bg-white p-3 shadow-sm dark:border-[#3A3A3A] dark:bg-[#252525]"
     >
       <input

@@ -2,9 +2,13 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ArrowLeft, Hash, PanelLeftOpen, Search } from 'lucide-react';
 import {
+  createFolder,
+  createHabit,
   createProject,
   createTask,
   db,
+  deleteFolder,
+  deleteHabitCascade,
   deleteProjectCascade,
   deleteTaskWithSubtasks,
   removeSharedProjectLocally,
@@ -13,30 +17,49 @@ import {
   restoreTasks,
   toggleTaskCompletion,
   undoToggleCompletion,
+  updateFolder,
+  updateHabit,
   updateProject,
   updateTask,
+  upsertHabitCheckIn,
 } from './db/database';
 import { api } from './api/client';
 import { clearSampleData, ensureInitialized } from './db/seed';
 import { AuthSyncProvider, useAuthSync } from './context/AuthSyncContext';
 import { ContextMenuProvider } from './context/ContextMenuContext';
 import { PomodoroProvider, usePomodoro } from './context/PomodoroContext';
+import { TaskSelectionProvider } from './context/TaskSelectionContext';
 import { useToast, ToastProvider } from './context/ToastContext';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { usePwaInstall } from './hooks/usePwaInstall';
 import { useTaskNotifications } from './hooks/useTaskNotifications';
 import { useTheme } from './hooks/useTheme';
-import { INBOX_PROJECT_ID, type Project, type Task, type ViewSelection } from './types/todo';
+import {
+  INBOX_PROJECT_ID,
+  type Habit,
+  type Project,
+  type ProjectFolder,
+  type Task,
+  type ViewSelection,
+} from './types/todo';
 import { addDaysISO, getTodayISO } from './utils/dateUtils';
+import { isHabitScheduledForDate } from './utils/habitStats';
 import type { TaskComposerValues } from './components/InlineTaskEditor';
 import { AccountModal } from './components/AccountModal';
 import { AdminModal } from './components/AdminModal';
+import { BulkActionBar } from './components/BulkActionBar';
 import { CalendarView } from './components/CalendarView';
 import { CompletedView } from './components/CompletedView';
 import { FiltersLabelsView } from './components/FiltersLabelsView';
+import { FolderModal } from './components/FolderModal';
+import { HabitDetailModal } from './components/HabitDetailModal';
+import { HabitModal } from './components/HabitModal';
+import { HabitNoteModal } from './components/HabitNoteModal';
+import { HabitsView } from './components/HabitsView';
 import { InboxView } from './components/InboxView';
 import { JoinProjectModal } from './components/JoinProjectModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
+import { ModeSwitcherModal } from './components/ModeSwitcherModal';
 import { PomodoroWidget } from './components/PomodoroWidget';
 import { ProjectModal } from './components/ProjectModal';
 import { ProjectView } from './components/ProjectView';
@@ -53,7 +76,7 @@ import { UpcomingView } from './components/UpcomingView';
 const MainShell: React.FC = () => {
   const { showToast } = useToast();
   const { user, authLoading, syncNow } = useAuthSync();
-  const { setPanelOpen: setPomodoroOpen } = usePomodoro();
+  const { setPanelOpen: setPomodoroOpen, setHabitAutoLogHandler } = usePomodoro();
   const { theme, cycleTheme } = useTheme();
   const { canInstall, promptInstall } = usePwaInstall();
   useTaskNotifications();
@@ -74,7 +97,12 @@ const MainShell: React.FC = () => {
   const [activeView, setActiveView] = useState<ViewSelection>({ type: 'today' });
 
   const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [quickAddDueDateOverride, setQuickAddDueDateOverride] = useState<string | null | undefined>(
+    undefined
+  );
+  const [quickAddDueTimeOverride, setQuickAddDueTimeOverride] = useState<string | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [modeSwitcherOpen, setModeSwitcherOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
@@ -82,7 +110,25 @@ const MainShell: React.FC = () => {
   const [shareProjectId, setShareProjectId] = useState<string | null>(null);
   const [projectModalOpen, setProjectModalOpen] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
+  const [defaultProjectFolderId, setDefaultProjectFolderId] = useState<string | null>(null);
+  const [folderModalOpen, setFolderModalOpen] = useState(false);
+  const [editingFolder, setEditingFolder] = useState<ProjectFolder | null>(null);
+  const [habitModalOpen, setHabitModalOpen] = useState(false);
+  const [editingHabit, setEditingHabit] = useState<Habit | null>(null);
+  const [detailHabitId, setDetailHabitId] = useState<string | null>(null);
+  const [habitNotePrompt, setHabitNotePrompt] = useState<{
+    habit: Habit;
+    date: string;
+    note: string;
+  } | null>(null);
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setHabitAutoLogHandler((habit, date, note) => {
+      setHabitNotePrompt({ habit, date, note });
+    });
+    return () => setHabitAutoLogHandler(null);
+  }, [setHabitAutoLogHandler]);
 
   useEffect(() => {
     void ensureInitialized().then(() => setReady(true));
@@ -131,11 +177,29 @@ const MainShell: React.FC = () => {
   }, [authLoading, pendingInviteCode, showToast, syncNow, user]);
 
   const projects = useLiveQuery(() => db.projects.orderBy('order').toArray(), []) ?? [];
+  const folders = useLiveQuery(() => db.folders.orderBy('order').toArray(), []) ?? [];
   const sections = useLiveQuery(() => db.sections.orderBy('order').toArray(), []) ?? [];
   const tasks = useLiveQuery(() => db.tasks.toArray(), []) ?? [];
   const labels = useLiveQuery(() => db.labels.orderBy('order').toArray(), []) ?? [];
   const filters = useLiveQuery(() => db.filters.orderBy('order').toArray(), []) ?? [];
+  const habits = useLiveQuery(() => db.habits.orderBy('order').toArray(), []) ?? [];
+  const habitCheckIns = useLiveQuery(() => db.habitCheckIns.toArray(), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('default'), []);
+
+  const detailHabit = useMemo(
+    () => (detailHabitId ? habits.find((h) => h.id === detailHabitId) ?? null : null),
+    [detailHabitId, habits]
+  );
+
+  const habitsTodayStats = useMemo(() => {
+    const today = getTodayISO();
+    const scheduled = habits.filter((h) => !h.archived && isHabitScheduledForDate(h, today));
+    const doneIds = new Set(
+      habitCheckIns.filter((c) => c.date === today && c.completed).map((c) => c.habitId)
+    );
+    const completed = scheduled.filter((h) => doneIds.has(h.id)).length;
+    return { completed, total: scheduled.length };
+  }, [habitCheckIns, habits]);
 
   const detailTask = useMemo(
     () => (detailTaskId ? tasks.find((t) => t.id === detailTaskId) ?? null : null),
@@ -185,22 +249,34 @@ const MainShell: React.FC = () => {
     [settings?.sampleDataDismissed, tasks, projects]
   );
 
+  const openQuickAddDefault = useCallback(() => {
+    setQuickAddDueDateOverride(undefined);
+    setQuickAddDueTimeOverride(null);
+    setQuickAddOpen(true);
+  }, []);
+
   const closeAllModals = useCallback(() => {
     setQuickAddOpen(false);
     setSearchOpen(false);
+    setModeSwitcherOpen(false);
     setSettingsOpen(false);
     setAccountOpen(false);
     setAdminOpen(false);
     setJoinProjectOpen(false);
     setShareProjectId(null);
     setProjectModalOpen(false);
+    setFolderModalOpen(false);
+    setHabitModalOpen(false);
+    setDetailHabitId(null);
+    setHabitNotePrompt(null);
     setDetailTaskId(null);
     setPomodoroOpen(false);
   }, [setPomodoroOpen]);
 
   useKeyboardShortcuts({
-    onQuickAdd: () => setQuickAddOpen(true),
+    onQuickAdd: openQuickAddDefault,
     onSearch: () => setSearchOpen(true),
+    onModeSwitcher: () => setModeSwitcherOpen(true),
     onEscape: closeAllModals,
   });
 
@@ -307,6 +383,8 @@ const MainShell: React.FC = () => {
         return { title: 'Prossimi' };
       case 'calendar':
         return { title: 'Calendario' };
+      case 'habits':
+        return { title: 'Abitudini' };
       case 'filters-labels':
         return { title: 'Filtri ed etichette' };
       case 'completed':
@@ -374,6 +452,8 @@ const MainShell: React.FC = () => {
             projects={projects}
             sections={sections}
             labels={labels}
+            habits={habits}
+            habitCheckIns={habitCheckIns}
             subtaskStatsByParent={subtaskStatsByParent}
             onCreateTask={handleCreateTask}
             onUpdateTask={handleUpdateTask}
@@ -381,6 +461,8 @@ const MainShell: React.FC = () => {
             onOpenDetail={(t) => setDetailTaskId(t.id)}
             onDeleteTask={handleDeleteTask}
             onRescheduleOverdue={handleRescheduleOverdue}
+            onOpenHabitDetail={(h) => setDetailHabitId(h.id)}
+            onOpenHabitNote={(habit, date, note) => setHabitNotePrompt({ habit, date, note })}
           />
         );
       case 'upcoming':
@@ -407,6 +489,35 @@ const MainShell: React.FC = () => {
             subtaskStatsByParent={subtaskStatsByParent}
             onToggleComplete={handleToggleComplete}
             onOpenDetail={(t) => setDetailTaskId(t.id)}
+            onQuickAddAtSlot={(dueDate, dueTime) => {
+              setQuickAddDueDateOverride(dueDate);
+              setQuickAddDueTimeOverride(dueTime);
+              setQuickAddOpen(true);
+            }}
+          />
+        );
+      case 'habits':
+        return (
+          <HabitsView
+            habits={habits}
+            checkIns={habitCheckIns}
+            onCreateHabit={() => {
+              setEditingHabit(null);
+              setHabitModalOpen(true);
+            }}
+            onEditHabit={(h) => {
+              setEditingHabit(h);
+              setHabitModalOpen(true);
+            }}
+            onDeleteHabit={async (h) => {
+              if (window.confirm(`Eliminare l'abitudine "${h.name}" e tutto il suo storico?`)) {
+                await deleteHabitCascade(h.id);
+                if (detailHabitId === h.id) setDetailHabitId(null);
+                showToast({ message: `Abitudine "${h.name}" eliminata` });
+              }
+            }}
+            onOpenDetail={(h) => setDetailHabitId(h.id)}
+            onOpenNote={(habit, date, note) => setHabitNotePrompt({ habit, date, note })}
           />
         );
       case 'filters-labels':
@@ -501,12 +612,17 @@ const MainShell: React.FC = () => {
   const hasOpenModal =
     quickAddOpen ||
     searchOpen ||
+    modeSwitcherOpen ||
     settingsOpen ||
     accountOpen ||
     adminOpen ||
     joinProjectOpen ||
     Boolean(shareProjectId) ||
     projectModalOpen ||
+    folderModalOpen ||
+    habitModalOpen ||
+    Boolean(detailHabitId) ||
+    Boolean(habitNotePrompt) ||
     Boolean(detailTaskId);
 
   return (
@@ -517,17 +633,24 @@ const MainShell: React.FC = () => {
         onToggleCollapse={() => setSidebarOpen(false)}
         activeView={activeView}
         onSelectView={setActiveView}
-        onOpenQuickAdd={() => setQuickAddOpen(true)}
+        onOpenQuickAdd={openQuickAddDefault}
         onOpenSearch={() => setSearchOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenAccount={() => setAccountOpen(true)}
         onOpenAdmin={() => setAdminOpen(true)}
         onCreateProject={() => {
           setEditingProject(null);
+          setDefaultProjectFolderId(null);
+          setProjectModalOpen(true);
+        }}
+        onCreateProjectInFolder={(folderId) => {
+          setEditingProject(null);
+          setDefaultProjectFolderId(folderId);
           setProjectModalOpen(true);
         }}
         onEditProject={(proj) => {
           setEditingProject(proj);
+          setDefaultProjectFolderId(proj.folderId ?? null);
           setProjectModalOpen(true);
         }}
         onDeleteProject={async (proj) => {
@@ -542,12 +665,34 @@ const MainShell: React.FC = () => {
         onToggleFavoriteProject={async (proj) => {
           await updateProject(proj.id, { isFavorite: !proj.isFavorite });
         }}
+        onMoveProjectToFolder={async (proj, folderId) => {
+          await updateProject(proj.id, { folderId });
+        }}
+        onCreateFolder={() => {
+          setEditingFolder(null);
+          setFolderModalOpen(true);
+        }}
+        onEditFolder={(folder) => {
+          setEditingFolder(folder);
+          setFolderModalOpen(true);
+        }}
+        onDeleteFolder={async (folder) => {
+          if (window.confirm(`Eliminare la cartella "${folder.name}"? I progetti al suo interno resteranno disponibili.`)) {
+            await deleteFolder(folder.id);
+            showToast({ message: `Cartella "${folder.name}" eliminata` });
+          }
+        }}
+        onToggleFolderCollapse={async (folder) => {
+          await updateFolder(folder.id, { collapsed: !folder.collapsed });
+        }}
         onShareProject={(proj) => setShareProjectId(proj.id)}
         onLeaveProject={(proj) => void handleLeaveSharedProject(proj)}
         onOpenJoinProject={() => setJoinProjectOpen(true)}
         projects={projects}
+        folders={folders}
         labels={labels}
         filters={filters}
+        habitsTodayStats={habitsTodayStats}
         counts={counts}
         hasSampleData={hasSampleData}
         onClearSampleData={async () => {
@@ -628,7 +773,7 @@ const MainShell: React.FC = () => {
           setSidebarOpen(false);
         }}
         onOpenBrowse={() => setSidebarOpen(true)}
-        onOpenQuickAdd={() => setQuickAddOpen(true)}
+        onOpenQuickAdd={openQuickAddDefault}
       />
 
       {/* Modali globali */}
@@ -638,9 +783,16 @@ const MainShell: React.FC = () => {
         sections={sections}
         labels={labels}
         defaultProjectId={defaultQuickAddProjectId}
-        defaultDueDate={defaultQuickAddDueDate}
+        defaultDueDate={
+          quickAddDueDateOverride !== undefined ? quickAddDueDateOverride : defaultQuickAddDueDate
+        }
+        defaultDueTime={quickAddDueTimeOverride}
         onCreateTask={handleCreateTask}
-        onClose={() => setQuickAddOpen(false)}
+        onClose={() => {
+          setQuickAddOpen(false);
+          setQuickAddDueDateOverride(undefined);
+          setQuickAddDueTimeOverride(null);
+        }}
       />
 
       <TaskDetailModal
@@ -669,6 +821,8 @@ const MainShell: React.FC = () => {
       <ProjectModal
         isOpen={projectModalOpen}
         editingProject={editingProject}
+        folders={folders}
+        defaultFolderId={defaultProjectFolderId}
         onSave={async (data) => {
           if (editingProject) {
             await updateProject(editingProject.id, data);
@@ -678,6 +832,71 @@ const MainShell: React.FC = () => {
           }
         }}
         onClose={() => setProjectModalOpen(false)}
+      />
+
+      <FolderModal
+        isOpen={folderModalOpen}
+        editingFolder={editingFolder}
+        onSave={async (data) => {
+          if (editingFolder) {
+            await updateFolder(editingFolder.id, data);
+          } else {
+            await createFolder(data);
+          }
+        }}
+        onClose={() => setFolderModalOpen(false)}
+      />
+
+      <HabitModal
+        isOpen={habitModalOpen}
+        editingHabit={editingHabit}
+        onSave={async (data) => {
+          if (editingHabit) {
+            await updateHabit(editingHabit.id, data);
+          } else {
+            await createHabit(data);
+          }
+        }}
+        onClose={() => setHabitModalOpen(false)}
+      />
+
+      <HabitDetailModal
+        habit={detailHabit}
+        checkIns={habitCheckIns}
+        onEdit={(h) => {
+          setEditingHabit(h);
+          setHabitModalOpen(true);
+        }}
+        onDelete={async (h) => {
+          if (window.confirm(`Eliminare l'abitudine "${h.name}" e tutto il suo storico?`)) {
+            await deleteHabitCascade(h.id);
+            setDetailHabitId(null);
+            showToast({ message: `Abitudine "${h.name}" eliminata` });
+          }
+        }}
+        onOpenNote={(habit, date, note) => setHabitNotePrompt({ habit, date, note })}
+        onClose={() => setDetailHabitId(null)}
+      />
+
+      <HabitNoteModal
+        isOpen={Boolean(habitNotePrompt)}
+        habit={habitNotePrompt?.habit ?? null}
+        date={habitNotePrompt?.date ?? getTodayISO()}
+        initialNote={habitNotePrompt?.note ?? ''}
+        onSave={async (note) => {
+          if (!habitNotePrompt) return;
+          await upsertHabitCheckIn(habitNotePrompt.habit, habitNotePrompt.date, { note });
+          showToast({ message: 'Nota salvata nel diario' });
+        }}
+        onClose={() => setHabitNotePrompt(null)}
+      />
+
+      <ModeSwitcherModal
+        isOpen={modeSwitcherOpen}
+        projects={projects}
+        onSelectView={setActiveView}
+        onOpenPomodoro={() => setPomodoroOpen(true)}
+        onClose={() => setModeSwitcherOpen(false)}
       />
 
       <SettingsModal
@@ -711,7 +930,14 @@ const MainShell: React.FC = () => {
         onJoined={(projectId) => setActiveView({ type: 'project', projectId })}
       />
 
-      <PomodoroWidget tasks={tasks} projects={projects} onToggleComplete={handleToggleComplete} />
+      <PomodoroWidget
+        tasks={tasks}
+        projects={projects}
+        habits={habits}
+        onToggleComplete={handleToggleComplete}
+      />
+
+      <BulkActionBar tasks={tasks} projects={projects} />
     </div>
   );
 };
@@ -720,11 +946,13 @@ export function App() {
   return (
     <ToastProvider>
       <ContextMenuProvider>
-        <PomodoroProvider>
-          <AuthSyncProvider>
-            <MainShell />
-          </AuthSyncProvider>
-        </PomodoroProvider>
+        <TaskSelectionProvider>
+          <PomodoroProvider>
+            <AuthSyncProvider>
+              <MainShell />
+            </AuthSyncProvider>
+          </PomodoroProvider>
+        </TaskSelectionProvider>
       </ContextMenuProvider>
     </ToastProvider>
   );

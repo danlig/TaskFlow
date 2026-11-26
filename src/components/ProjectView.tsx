@@ -20,10 +20,13 @@ import {
 import { CSS } from '@dnd-kit/utilities';
 import {
   ArrowRight,
+  ArrowUpDown,
   Calendar,
   CheckCircle2,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
+  ClipboardCopy,
   Columns3,
   Copy,
   ExternalLink,
@@ -35,6 +38,7 @@ import {
   LogOut,
   Plus,
   Repeat,
+  Square,
   Star,
   Tag,
   Timer,
@@ -43,13 +47,18 @@ import {
 } from 'lucide-react';
 import { useContextMenu, useLongPress, type ContextMenuItem } from '../context/ContextMenuContext';
 import { usePomodoro } from '../context/PomodoroContext';
+import { useTaskSelection } from '../context/TaskSelectionContext';
 import { useToast } from '../context/ToastContext';
 import {
+  bulkCompleteTasks,
+  bulkDeleteTasks,
   createSection,
   deleteSectionCascade,
   duplicateTask,
   moveTaskKanban,
   reorderTasks,
+  restoreTasks,
+  undoToggleCompletion,
   updateProject,
   updateSection,
   updateTask,
@@ -63,6 +72,7 @@ import {
   type Section,
   type Task,
 } from '../types/todo';
+import { copyTextToClipboard, formatTasksForClipboard } from '../utils/clipboard';
 import { addDaysISO, formatDueDateLabel, getTodayISO, getWeekdayShort, parseISODate } from '../utils/dateUtils';
 import { InlineTaskEditor, type TaskComposerValues } from './InlineTaskEditor';
 import { TaskCheckbox } from './TaskCheckbox';
@@ -209,7 +219,9 @@ const BoardCard: React.FC<{
 }) => {
   const { openContextMenu } = useContextMenu();
   const { startForTask } = usePomodoro();
+  const { isSelected, toggleSelect, selectedIds, selectionCount, clearSelection } = useTaskSelection();
   const { showToast } = useToast();
+  const selected = !isOverlay && isSelected(task.id);
 
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: task.id,
@@ -227,6 +239,68 @@ const BoardCard: React.FC<{
   const openCardMenu = useCallback(
     (x: number, y: number) => {
       const items: ContextMenuItem[] = [
+        {
+          type: 'action',
+          id: 'select',
+          label: selected ? 'Deseleziona attività' : 'Seleziona attività (Ctrl+Click)',
+          icon: selected ? (
+            <CheckSquare className="h-3.5 w-3.5 text-[#DC4C3E]" />
+          ) : (
+            <Square className="h-3.5 w-3.5" />
+          ),
+          onSelect: () => toggleSelect(task.id),
+        },
+        ...(selectionCount > 1 && selected
+          ? [
+              {
+                type: 'action' as const,
+                id: 'bulk-complete',
+                label: `Completa selezionate (${selectionCount})`,
+                icon: <CheckCircle2 className="h-3.5 w-3.5 text-[#058527]" />,
+                onSelect: () => {
+                  const ids = Array.from(selectedIds);
+                  void bulkCompleteTasks(ids).then((res) => {
+                    clearSelection();
+                    if (res.length > 0) {
+                      showToast({
+                        message: `${res.length} attività completate`,
+                        onUndo: async () => {
+                          for (const r of res) await undoToggleCompletion(r);
+                        },
+                      });
+                    }
+                  });
+                },
+              },
+              {
+                type: 'action' as const,
+                id: 'bulk-delete',
+                label: `Elimina selezionate (${selectionCount})`,
+                icon: <Trash2 className="h-3.5 w-3.5" />,
+                danger: true,
+                onSelect: () => {
+                  const ids = Array.from(selectedIds);
+                  void bulkDeleteTasks(ids).then((deleted) => {
+                    clearSelection();
+                    if (deleted.length > 0) {
+                      showToast({
+                        message: `${deleted.length} attività eliminate`,
+                        onUndo: () => restoreTasks(deleted),
+                      });
+                    }
+                  });
+                },
+              },
+              {
+                type: 'action' as const,
+                id: 'bulk-clear',
+                label: 'Deseleziona tutto',
+                icon: <Square className="h-3.5 w-3.5" />,
+                onSelect: () => clearSelection(),
+              },
+              { type: 'divider' as const, id: 'div-bulk' },
+            ]
+          : []),
         {
           type: 'action',
           id: 'open',
@@ -291,15 +365,20 @@ const BoardCard: React.FC<{
       openContextMenu(x, y, items, task.title);
     },
     [
+      clearSelection,
       currentCol,
       onDeleteTask,
       onOpenDetail,
       openContextMenu,
       readOnly,
+      selected,
+      selectedIds,
+      selectionCount,
       showToast,
       showWorkflowActions,
       startForTask,
       task,
+      toggleSelect,
     ]
   );
 
@@ -324,11 +403,21 @@ const BoardCard: React.FC<{
         e.stopPropagation();
         openCardMenu(e.clientX, e.clientY);
       }}
-      onClick={() => {
+      onClick={(e) => {
         if (longPress.shouldSuppressClick()) return;
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          e.stopPropagation();
+          toggleSelect(task.id);
+          return;
+        }
         onOpenDetail(task);
       }}
-      className={`${readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'} rounded-xl border border-[#E6E6E6] bg-white p-3 shadow-xs transition-shadow hover:shadow-md dark:border-[#353535] dark:bg-[#262626] ${
+      className={`${readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'} rounded-xl border bg-white p-3 shadow-xs transition-shadow hover:shadow-md dark:bg-[#262626] ${
+        selected
+          ? 'border-[#DC4C3E] ring-2 ring-[#DC4C3E]/30'
+          : 'border-[#E6E6E6] dark:border-[#353535]'
+      } ${
         isOverlay ? 'rotate-1 shadow-xl ring-2 ring-[#DC4C3E]/40' : ''
       }`}
     >
@@ -449,10 +538,12 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   onDeleteTask,
 }) => {
   const { openContextMenu } = useContextMenu();
+  const { showToast } = useToast();
   const isShared = Boolean(project.shareRole && project.shareRole !== 'owner');
   const isReadOnly = project.shareRole === 'viewer';
 
   const [boardGroupBy, setBoardGroupBy] = useState<BoardGroupBy>('section');
+  const [doneSortByPriority, setDoneSortByPriority] = useState(false);
   const [addingSection, setAddingSection] = useState(false);
   const [newSectionName, setNewSectionName] = useState('');
   const [addingInSection, setAddingInSection] = useState<string | null | undefined>(undefined);
@@ -523,9 +614,18 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     }
     map.todo.sort((a, b) => a.order - b.order);
     map.in_progress.sort((a, b) => a.order - b.order);
-    map.done.sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0));
+    if (doneSortByPriority) {
+      map.done.sort(
+        (a, b) =>
+          a.priority - b.priority ||
+          (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999') ||
+          (b.completedAt ?? 0) - (a.completedAt ?? 0)
+      );
+    } else {
+      map.done.sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0));
+    }
     return map;
-  }, [allTopProjectTasks]);
+  }, [allTopProjectTasks, doneSortByPriority]);
 
   const todayISO = getTodayISO();
   const weekDays = useMemo(() => getWeekDaysFromToday(todayISO), [todayISO]);
@@ -790,38 +890,191 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     ...projectSections.map((s) => ({ id: s.id, title: s.name, section: s })),
   ];
 
-  const openSectionMenu = (section: Section, x: number, y: number) => {
+  const handleCopyGroupTasks = async (groupTitle: string, groupTasks: Task[]) => {
+    const text = formatTasksForClipboard(groupTitle, groupTasks);
+    const ok = await copyTextToClipboard(text);
+    showToast({
+      message: ok
+        ? `Copiate ${groupTasks.length} attività da "${groupTitle}" negli appunti`
+        : 'Impossibile copiare negli appunti',
+    });
+  };
+
+  const handleSortGroupByPriority = async (
+    groupTasks: Task[],
+    groupLabel: string,
+    isWorkflowDone = false
+  ) => {
     if (isReadOnly) return;
-    openContextMenu(
-      x,
-      y,
-      [
+    if (isWorkflowDone) {
+      setDoneSortByPriority((prev) => !prev);
+      showToast({
+        message: !doneSortByPriority
+          ? `"${groupLabel}" ordinata per priorità`
+          : `"${groupLabel}" ordinata per data di completamento`,
+      });
+      return;
+    }
+    if (groupTasks.length < 2) {
+      showToast({ message: `"${groupLabel}": servono almeno 2 attività per ordinare` });
+      return;
+    }
+    const sorted = [...groupTasks].sort(
+      (a, b) =>
+        a.priority - b.priority ||
+        (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999') ||
+        a.order - b.order
+    );
+    await reorderTasks(sorted.map((t, idx) => ({ id: t.id, order: idx })));
+    showToast({ message: `"${groupLabel}" ordinata per priorità (P1 → P4)` });
+  };
+
+  const openSectionMenu = (
+    col: { id: string | null; title: string; section?: Section },
+    colTasks: Task[],
+    x: number,
+    y: number
+  ) => {
+    const items: ContextMenuItem[] = [
+      {
+        type: 'action',
+        id: 'copy-sec',
+        label: 'Copia lista attività',
+        icon: <ClipboardCopy className="h-3.5 w-3.5 text-[#246FE0]" />,
+        onSelect: () => void handleCopyGroupTasks(col.title, colTasks),
+      },
+    ];
+
+    if (!isReadOnly) {
+      items.push(
+        {
+          type: 'action',
+          id: 'sort-sec-prio',
+          label: 'Ordina per priorità (P1 → P4)',
+          icon: <ArrowUpDown className="h-3.5 w-3.5" />,
+          onSelect: () => void handleSortGroupByPriority(colTasks, col.title),
+        },
         {
           type: 'action',
           id: 'add-in-sec',
           label: 'Aggiungi attività qui',
           icon: <Plus className="h-3.5 w-3.5 text-[#DC4C3E]" />,
-          onSelect: () => setAddingInSection(section.id),
+          onSelect: () => setAddingInSection(col.id),
+        }
+      );
+
+      if (col.section) {
+        const sec = col.section;
+        items.push(
+          {
+            type: 'action',
+            id: 'toggle-col',
+            label: sec.collapsed ? 'Espandi sezione' : 'Comprimi sezione',
+            icon: <ArrowRight className="h-3.5 w-3.5" />,
+            onSelect: () => void updateSection(sec.id, { collapsed: !sec.collapsed }),
+          },
+          { type: 'divider', id: 'div-sec' },
+          {
+            type: 'action',
+            id: 'del-sec',
+            label: 'Elimina sezione',
+            icon: <Trash2 className="h-3.5 w-3.5" />,
+            danger: true,
+            onSelect: () => void deleteSectionCascade(sec.id),
+          }
+        );
+      }
+    }
+
+    openContextMenu(x, y, items, col.title);
+  };
+
+  const openWorkflowColumnMenu = (
+    col: { status: KanbanStatus; title: string },
+    colTasks: Task[],
+    x: number,
+    y: number
+  ) => {
+    const items: ContextMenuItem[] = [
+      {
+        type: 'action',
+        id: 'copy-wf',
+        label: 'Copia lista attività',
+        icon: <ClipboardCopy className="h-3.5 w-3.5 text-[#246FE0]" />,
+        onSelect: () => void handleCopyGroupTasks(col.title, colTasks),
+      },
+    ];
+
+    if (!isReadOnly) {
+      items.push({
+        type: 'action',
+        id: 'sort-wf-prio',
+        label:
+          col.status === 'done' && doneSortByPriority
+            ? 'Ordina per completamento'
+            : 'Ordina per priorità (P1 → P4)',
+        icon: <ArrowUpDown className="h-3.5 w-3.5" />,
+        onSelect: () => void handleSortGroupByPriority(colTasks, col.title, col.status === 'done'),
+      });
+      if (col.status !== 'done') {
+        items.push({
+          type: 'action',
+          id: 'add-wf',
+          label: 'Aggiungi attività qui',
+          icon: <Plus className="h-3.5 w-3.5 text-[#DC4C3E]" />,
+          onSelect: () => setAddingWorkflowCol(col.status),
+        });
+      }
+    }
+
+    openContextMenu(x, y, items, col.title);
+  };
+
+  const openBoardColumnMenu = (col: DynamicBoardColumn, x: number, y: number) => {
+    const items: ContextMenuItem[] = [
+      {
+        type: 'action',
+        id: 'copy-board',
+        label: 'Copia lista attività',
+        icon: <ClipboardCopy className="h-3.5 w-3.5 text-[#246FE0]" />,
+        onSelect: () => void handleCopyGroupTasks(col.title, col.tasks),
+      },
+    ];
+
+    if (!isReadOnly) {
+      items.push(
+        {
+          type: 'action',
+          id: 'sort-board-prio',
+          label: 'Ordina per priorità (P1 → P4)',
+          icon: <ArrowUpDown className="h-3.5 w-3.5" />,
+          onSelect: () => void handleSortGroupByPriority(col.tasks, col.title),
         },
         {
           type: 'action',
-          id: 'toggle-col',
-          label: section.collapsed ? 'Espandi sezione' : 'Comprimi sezione',
-          icon: <ArrowRight className="h-3.5 w-3.5" />,
-          onSelect: () => void updateSection(section.id, { collapsed: !section.collapsed }),
-        },
-        { type: 'divider', id: 'div-sec' },
-        {
-          type: 'action',
-          id: 'del-sec',
-          label: 'Elimina sezione',
-          icon: <Trash2 className="h-3.5 w-3.5" />,
-          danger: true,
-          onSelect: () => void deleteSectionCascade(section.id),
-        },
-      ],
-      section.name
-    );
+          id: 'add-board',
+          label: 'Aggiungi attività qui',
+          icon: <Plus className="h-3.5 w-3.5 text-[#DC4C3E]" />,
+          onSelect: () => setAddingBoardColId(col.colId),
+        }
+      );
+      if (col.section) {
+        const sec = col.section;
+        items.push(
+          { type: 'divider', id: 'div-board-sec' },
+          {
+            type: 'action',
+            id: 'del-board-sec',
+            label: 'Elimina sezione',
+            icon: <Trash2 className="h-3.5 w-3.5" />,
+            danger: true,
+            onSelect: () => void deleteSectionCascade(sec.id),
+          }
+        );
+      }
+    }
+
+    openContextMenu(x, y, items, col.title);
   };
 
   const completedFooter = completedProjectTasks.length > 0 && (
@@ -1000,43 +1253,72 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
 
               return (
                 <DroppableSectionBox key={getColumnId(col.id)} id={getColumnId(col.id)}>
-                  {col.section && (
+                  {(col.section || projectSections.length > 0 || colTasks.length > 0) && (
                     <div
                       onContextMenu={(e) => {
-                        if (isReadOnly) return;
                         e.preventDefault();
-                        openSectionMenu(col.section!, e.clientX, e.clientY);
+                        e.stopPropagation();
+                        openSectionMenu(col, colTasks, e.clientX, e.clientY);
                       }}
                       className="group mb-1 flex items-center justify-between border-b border-[#EEEEEE] pb-1.5 dark:border-[#2F2F2F]"
                     >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateSection(col.section!.id, { collapsed: !isCollapsed })
-                        }
-                        className="flex items-center gap-1.5 text-sm font-bold"
-                      >
-                        {isCollapsed ? (
-                          <ChevronRight className="h-4 w-4 text-[#777777]" />
-                        ) : (
-                          <ChevronDown className="h-4 w-4 text-[#777777]" />
-                        )}
-                        <span>{col.title}</span>
-                        <span className="text-xs font-normal text-[#888888]">
-                          ({colTasks.length})
-                        </span>
-                      </button>
-
-                      {!isReadOnly && (
+                      {col.section ? (
                         <button
                           type="button"
-                          onClick={() => deleteSectionCascade(col.section!.id)}
-                          className="rounded p-1.5 text-[#999999] opacity-100 hover:text-[#D1453B] md:p-1 md:opacity-0 md:group-hover:opacity-100"
-                          title="Elimina sezione e relative attività"
+                          onClick={() =>
+                            updateSection(col.section!.id, { collapsed: !isCollapsed })
+                          }
+                          className="flex items-center gap-1.5 text-sm font-bold"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
+                          {isCollapsed ? (
+                            <ChevronRight className="h-4 w-4 text-[#777777]" />
+                          ) : (
+                            <ChevronDown className="h-4 w-4 text-[#777777]" />
+                          )}
+                          <span>{col.title}</span>
+                          <span className="text-xs font-normal text-[#888888]">
+                            ({colTasks.length})
+                          </span>
                         </button>
+                      ) : (
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-[#777777] dark:text-[#999999]">
+                          <span>{col.title}</span>
+                          <span>({colTasks.length})</span>
+                        </div>
                       )}
+
+                      <div className="flex items-center gap-1">
+                        {colTasks.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyGroupTasks(col.title, colTasks)}
+                            className="rounded p-1.5 text-[#999999] opacity-100 hover:text-[#246FE0] md:p-1 md:opacity-0 md:group-hover:opacity-100"
+                            title="Copia lista attività negli appunti"
+                          >
+                            <ClipboardCopy className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {!isReadOnly && colTasks.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => void handleSortGroupByPriority(colTasks, col.title)}
+                            className="rounded p-1.5 text-[#999999] opacity-100 hover:text-[#DC4C3E] md:p-1 md:opacity-0 md:group-hover:opacity-100"
+                            title="Ordina sezione per priorità (P1 → P4)"
+                          >
+                            <ArrowUpDown className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {!isReadOnly && col.section && (
+                          <button
+                            type="button"
+                            onClick={() => deleteSectionCascade(col.section!.id)}
+                            className="rounded p-1.5 text-[#999999] opacity-100 hover:text-[#D1453B] md:p-1 md:opacity-0 md:group-hover:opacity-100"
+                            title="Elimina sezione e relative attività"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
 
@@ -1166,7 +1448,14 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                   id={getWorkflowColumnId(col.status)}
                   className="flex max-h-full w-[85vw] max-w-[340px] shrink-0 snap-center flex-col rounded-2xl bg-[#F8F6F4] p-3 sm:w-[310px] sm:flex-1 sm:snap-none dark:bg-[#222222]"
                 >
-                  <div className="mb-2.5 flex items-center justify-between px-1">
+                  <div
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      openWorkflowColumnMenu(col, colTasks, e.clientX, e.clientY);
+                    }}
+                    className="mb-2.5 flex items-center justify-between rounded-lg px-1 py-0.5"
+                  >
                     <div className="flex items-center gap-2">
                       <span
                         className="h-2.5 w-2.5 rounded-full"
@@ -1176,6 +1465,39 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                       <span className="rounded-full bg-black/5 px-2 py-0.5 text-[11px] font-medium text-[#666666] dark:bg-white/10 dark:text-[#AAAAAA]">
                         {colTasks.length}
                       </span>
+                    </div>
+
+                    <div className="flex items-center gap-0.5">
+                      {colTasks.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyGroupTasks(col.title, colTasks)}
+                          className="rounded p-1 text-[#888888] hover:bg-black/5 hover:text-[#246FE0] dark:hover:bg-white/10"
+                          title="Copia lista attività"
+                        >
+                          <ClipboardCopy className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      {!isReadOnly && colTasks.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleSortGroupByPriority(
+                              colTasks,
+                              col.title,
+                              col.status === 'done'
+                            )
+                          }
+                          className={`rounded p-1 hover:bg-black/5 dark:hover:bg-white/10 ${
+                            col.status === 'done' && doneSortByPriority
+                              ? 'text-[#DC4C3E]'
+                              : 'text-[#888888] hover:text-[#DC4C3E]'
+                          }`}
+                          title="Ordina colonna per priorità (P1 → P4)"
+                        >
+                          <ArrowUpDown className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -1244,7 +1566,14 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                   id={col.colId}
                   className="flex max-h-full w-[85vw] max-w-[320px] shrink-0 snap-center flex-col rounded-2xl bg-[#F8F6F4] p-3 sm:w-[300px] sm:snap-none dark:bg-[#222222]"
                 >
-                  <div className="mb-2.5 flex items-center justify-between px-1">
+                  <div
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      openBoardColumnMenu(col, e.clientX, e.clientY);
+                    }}
+                    className="mb-2.5 flex items-center justify-between rounded-lg px-1 py-0.5"
+                  >
                     <div className="flex items-center gap-2">
                       {col.dotColor && (
                         <span
@@ -1257,16 +1586,38 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         {col.tasks.length}
                       </span>
                     </div>
-                    {col.section && !isReadOnly && (
-                      <button
-                        type="button"
-                        onClick={() => deleteSectionCascade(col.section!.id)}
-                        className="rounded p-1 text-[#999999] hover:text-[#D1453B]"
-                        title="Elimina sezione"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
+                    <div className="flex items-center gap-0.5">
+                      {col.tasks.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyGroupTasks(col.title, col.tasks)}
+                          className="rounded p-1 text-[#888888] hover:bg-black/5 hover:text-[#246FE0] dark:hover:bg-white/10"
+                          title="Copia lista attività"
+                        >
+                          <ClipboardCopy className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      {!isReadOnly && col.tasks.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSortGroupByPriority(col.tasks, col.title)}
+                          className="rounded p-1 text-[#888888] hover:bg-black/5 hover:text-[#DC4C3E] dark:hover:bg-white/10"
+                          title="Ordina per priorità (P1 → P4)"
+                        >
+                          <ArrowUpDown className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                      {col.section && !isReadOnly && (
+                        <button
+                          type="button"
+                          onClick={() => deleteSectionCascade(col.section!.id)}
+                          className="rounded p-1 text-[#999999] hover:text-[#D1453B]"
+                          title="Elimina sezione"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   <SortableContext

@@ -13,7 +13,16 @@ const MAX_REPLACE_ITEMS = 2500;
 const ENTITY_ID_REGEX = /^[a-zA-Z0-9._:-]{1,128}$/;
 const ISO_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_HHMM_REGEX = /^\d{2}:\d{2}$/;
-const VALID_ENTITY_TYPES = new Set<SyncEntityType>(['project', 'section', 'task', 'label', 'filter']);
+const VALID_ENTITY_TYPES = new Set<SyncEntityType>([
+  'project',
+  'section',
+  'task',
+  'label',
+  'filter',
+  'folder',
+  'habit',
+  'habit_checkin',
+]);
 
 interface DbProjectRow {
   id: string;
@@ -23,8 +32,54 @@ interface DbProjectRow {
   is_inbox: number;
   view_mode: 'list' | 'board';
   board_layout: string | null;
+  folder_id: string | null;
   sort_order: number;
   created_at: number;
+  updated_at: number;
+  deleted_at: number | null;
+}
+
+interface DbFolderRow {
+  id: string;
+  name: string;
+  color: string;
+  collapsed: number;
+  sort_order: number;
+  created_at: number;
+  updated_at: number;
+  deleted_at: number | null;
+}
+
+interface DbHabitRow {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  color: string;
+  frequency_json: string;
+  goal_type: 'binary' | 'quantitative';
+  target_value: number;
+  step_value: number;
+  unit: string;
+  auto_log: number;
+  reminders_json: string;
+  time_of_day: 'morning' | 'afternoon' | 'evening' | 'anytime';
+  pomodoro_minutes: number | null;
+  archived: number;
+  sort_order: number;
+  created_at: number;
+  updated_at: number;
+  deleted_at: number | null;
+}
+
+interface DbHabitCheckInRow {
+  id: string;
+  habit_id: string;
+  date: string;
+  value: number;
+  completed: number;
+  note: string;
+  focus_minutes: number;
   updated_at: number;
   deleted_at: number | null;
 }
@@ -184,6 +239,9 @@ function buildUpsertStatement(
       task: 'user_tasks',
       label: 'user_labels',
       filter: 'user_filters',
+      folder: 'user_folders',
+      habit: 'user_habits',
+      habit_checkin: 'user_habit_checkins',
     };
     const table = tableMap[entityType as SyncEntityType];
     return env.DB.prepare(
@@ -200,6 +258,7 @@ function buildUpsertStatement(
     case 'project': {
       const name = validateString(data.name, 1, 200);
       const color = validateString(data.color ?? '#246FE0', 1, 32);
+      const folderIdRes = validateNullableId(data.folderId);
       const rawViewMode =
         data.viewMode === 'workflow'
           ? 'workflow'
@@ -210,7 +269,7 @@ function buildUpsertStatement(
               : null;
       const order = validateNumber(data.order, 0);
       const createdAt = clampTimestamp(data.createdAt ?? updatedAt, now);
-      if (!name || !color || !rawViewMode || order === null || createdAt === null) return null;
+      if (!name || !color || !folderIdRes.ok || !rawViewMode || order === null || createdAt === null) return null;
       const dbViewMode = rawViewMode === 'list' ? 'list' : 'board';
       const boardLayout = rawViewMode === 'workflow' ? 'workflow' : rawViewMode === 'board' ? 'board' : null;
       const isInbox = id === 'inbox' ? 1 : data.isInbox ? 1 : 0;
@@ -218,8 +277,8 @@ function buildUpsertStatement(
 
       return env.DB.prepare(
         `INSERT INTO user_projects (
-           user_id, id, name, color, is_favorite, is_inbox, view_mode, board_layout, sort_order, created_at, updated_at, sync_seq, deleted_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+           user_id, id, name, color, is_favorite, is_inbox, view_mode, board_layout, folder_id, sort_order, created_at, updated_at, sync_seq, deleted_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
          ON CONFLICT(user_id, id) DO UPDATE SET
            name = excluded.name,
            color = excluded.color,
@@ -227,12 +286,27 @@ function buildUpsertStatement(
            is_inbox = excluded.is_inbox,
            view_mode = excluded.view_mode,
            board_layout = excluded.board_layout,
+           folder_id = excluded.folder_id,
            sort_order = excluded.sort_order,
            updated_at = excluded.updated_at,
            sync_seq = excluded.sync_seq,
            deleted_at = NULL
          ${useLww ? `${lwwClause}user_projects.updated_at` : ''}`
-      ).bind(userId, id, name, color, isFavorite, isInbox, dbViewMode, boardLayout, order, createdAt, updatedAt, seq);
+      ).bind(
+        userId,
+        id,
+        name,
+        color,
+        isFavorite,
+        isInbox,
+        dbViewMode,
+        boardLayout,
+        folderIdRes.value,
+        order,
+        createdAt,
+        updatedAt,
+        seq
+      );
     }
 
     case 'section': {
@@ -433,6 +507,166 @@ function buildUpsertStatement(
          ${useLww ? `${lwwClause}user_filters.updated_at` : ''}`
       ).bind(userId, id, name, query, color, isFavorite, order, updatedAt, seq);
     }
+
+    case 'folder': {
+      const name = validateString(data.name, 1, 150);
+      const color = validateString(data.color ?? '#246FE0', 1, 32);
+      const order = validateNumber(data.order, 0);
+      const createdAt = clampTimestamp(data.createdAt ?? updatedAt, now);
+      if (!name || !color || order === null || createdAt === null) return null;
+      const collapsed = data.collapsed ? 1 : 0;
+
+      return env.DB.prepare(
+        `INSERT INTO user_folders (
+           user_id, id, name, color, collapsed, sort_order, created_at, updated_at, sync_seq, deleted_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+         ON CONFLICT(user_id, id) DO UPDATE SET
+           name = excluded.name,
+           color = excluded.color,
+           collapsed = excluded.collapsed,
+           sort_order = excluded.sort_order,
+           updated_at = excluded.updated_at,
+           sync_seq = excluded.sync_seq,
+           deleted_at = NULL
+         ${useLww ? `${lwwClause}user_folders.updated_at` : ''}`
+      ).bind(userId, id, name, color, collapsed, order, createdAt, updatedAt, seq);
+    }
+
+    case 'habit': {
+      const name = validateString(data.name, 1, 200);
+      const description = validateRawString(data.description ?? '', 2000);
+      const icon = validateString(data.icon ?? '✨', 1, 16);
+      const color = validateString(data.color ?? '#DC4C3E', 1, 32);
+      const goalType = data.goalType === 'quantitative' ? 'quantitative' : data.goalType === 'binary' ? 'binary' : null;
+      const targetValue = validateNumber(data.targetValue, 1);
+      const stepValue = validateNumber(data.stepValue, 1);
+      const unit = validateRawString(data.unit ?? '', 40);
+      const timeOfDay =
+        data.timeOfDay === 'morning' ||
+        data.timeOfDay === 'afternoon' ||
+        data.timeOfDay === 'evening' ||
+        data.timeOfDay === 'anytime'
+          ? data.timeOfDay
+          : 'anytime';
+      const order = validateNumber(data.order, 0);
+      const createdAt = clampTimestamp(data.createdAt ?? updatedAt, now);
+      if (
+        !name ||
+        description === null ||
+        !icon ||
+        !color ||
+        !goalType ||
+        targetValue === null ||
+        stepValue === null ||
+        unit === null ||
+        order === null ||
+        createdAt === null ||
+        !isRecord(data.frequency)
+      ) {
+        return null;
+      }
+
+      const reminders = Array.isArray(data.reminders)
+        ? data.reminders.filter((r): r is string => typeof r === 'string' && TIME_HHMM_REGEX.test(r)).slice(0, 10)
+        : [];
+      const pomodoroMinutes =
+        data.pomodoroMinutes === null || data.pomodoroMinutes === undefined
+          ? null
+          : typeof data.pomodoroMinutes === 'number' &&
+              Number.isInteger(data.pomodoroMinutes) &&
+              data.pomodoroMinutes >= 1 &&
+              data.pomodoroMinutes <= 180
+            ? data.pomodoroMinutes
+            : null;
+      const autoLog = data.autoLog ? 1 : 0;
+      const archived = data.archived ? 1 : 0;
+
+      return env.DB.prepare(
+        `INSERT INTO user_habits (
+           user_id, id, name, description, icon, color, frequency_json, goal_type, target_value, step_value,
+           unit, auto_log, reminders_json, time_of_day, pomodoro_minutes, archived, sort_order, created_at, updated_at, sync_seq, deleted_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+         ON CONFLICT(user_id, id) DO UPDATE SET
+           name = excluded.name,
+           description = excluded.description,
+           icon = excluded.icon,
+           color = excluded.color,
+           frequency_json = excluded.frequency_json,
+           goal_type = excluded.goal_type,
+           target_value = excluded.target_value,
+           step_value = excluded.step_value,
+           unit = excluded.unit,
+           auto_log = excluded.auto_log,
+           reminders_json = excluded.reminders_json,
+           time_of_day = excluded.time_of_day,
+           pomodoro_minutes = excluded.pomodoro_minutes,
+           archived = excluded.archived,
+           sort_order = excluded.sort_order,
+           updated_at = excluded.updated_at,
+           sync_seq = excluded.sync_seq,
+           deleted_at = NULL
+         ${useLww ? `${lwwClause}user_habits.updated_at` : ''}`
+      ).bind(
+        userId,
+        id,
+        name,
+        description,
+        icon,
+        color,
+        JSON.stringify(data.frequency),
+        goalType,
+        Math.max(1, Math.floor(targetValue)),
+        Math.max(1, Math.floor(stepValue)),
+        unit,
+        autoLog,
+        JSON.stringify(reminders),
+        timeOfDay,
+        pomodoroMinutes,
+        archived,
+        order,
+        createdAt,
+        updatedAt,
+        seq
+      );
+    }
+
+    case 'habit_checkin': {
+      const habitId = validateId(data.habitId);
+      const date = typeof data.date === 'string' && ISO_DATE_REGEX.test(data.date) ? data.date : null;
+      const value = validateNumber(data.value, 0);
+      const note = validateRawString(data.note ?? '', 5000);
+      const focusMinutes = validateNumber(data.focusMinutes, 0);
+      if (!habitId || !date || value === null || note === null || focusMinutes === null) return null;
+      const completed = data.completed ? 1 : 0;
+
+      return env.DB.prepare(
+        `INSERT INTO user_habit_checkins (
+           user_id, id, habit_id, date, value, completed, note, focus_minutes, updated_at, sync_seq, deleted_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+         ON CONFLICT(user_id, id) DO UPDATE SET
+           habit_id = excluded.habit_id,
+           date = excluded.date,
+           value = excluded.value,
+           completed = excluded.completed,
+           note = excluded.note,
+           focus_minutes = excluded.focus_minutes,
+           updated_at = excluded.updated_at,
+           sync_seq = excluded.sync_seq,
+           deleted_at = NULL
+         ${useLww ? `${lwwClause}user_habit_checkins.updated_at` : ''}`
+      ).bind(
+        userId,
+        id,
+        habitId,
+        date,
+        Math.max(0, Math.floor(value)),
+        completed,
+        note,
+        Math.max(0, Math.floor(focusMinutes)),
+        updatedAt,
+        seq
+      );
+    }
   }
 }
 
@@ -486,71 +720,96 @@ export async function handleSyncRoute(
     const filterClause = isFull ? 'deleted_at IS NULL' : 'sync_seq > ?';
     const bindParams = isFull ? [userId] : [userId, since];
 
-    const [projRes, secRes, taskRes, lblRes, fltRes, sharedCountsRes, sharedProjRes, sharedSecRes, sharedTaskRes] =
-      await env.DB.batch([
-        env.DB.prepare(
-          `SELECT id, name, color, is_favorite, is_inbox, view_mode, board_layout, sort_order, created_at, updated_at, deleted_at
-           FROM user_projects WHERE user_id = ? AND ${filterClause}`
-        ).bind(...bindParams),
-        env.DB.prepare(
-          `SELECT id, project_id, name, sort_order, collapsed, created_at, updated_at, deleted_at
-           FROM user_sections WHERE user_id = ? AND ${filterClause}`
-        ).bind(...bindParams),
-        env.DB.prepare(
-          `SELECT id, title, description, project_id, section_id, parent_id, priority, due_date, due_time,
-                  recurrence_json, label_ids_json, is_completed, completed_at, sort_order, kanban_status, estimated_minutes, created_at, updated_at, deleted_at
-           FROM user_tasks WHERE user_id = ? AND ${filterClause}`
-        ).bind(...bindParams),
-        env.DB.prepare(
-          `SELECT id, name, color, is_favorite, sort_order, updated_at, deleted_at
-           FROM user_labels WHERE user_id = ? AND ${filterClause}`
-        ).bind(...bindParams),
-        env.DB.prepare(
-          `SELECT id, name, query, color, is_favorite, sort_order, updated_at, deleted_at
-           FROM user_filters WHERE user_id = ? AND ${filterClause}`
-        ).bind(...bindParams),
-        env.DB.prepare(
-          `SELECT ps.project_id, COUNT(*) AS cnt
-           FROM project_shares ps
-           INNER JOIN users u ON u.id = ps.shared_with_user_id
-           WHERE ps.project_owner_id = ? AND u.status = 'active'
-           GROUP BY ps.project_id`
-        ).bind(userId),
-        env.DB.prepare(
-          `SELECT p.user_id AS owner_id, u.username AS owner_username, ps.role AS share_role,
-                  p.id, p.name, p.color, p.is_favorite, p.is_inbox, p.view_mode, p.board_layout, p.sort_order, p.created_at, p.updated_at
-           FROM project_shares ps
-           INNER JOIN user_projects p
-             ON p.user_id = ps.project_owner_id AND p.id = ps.project_id
-           INNER JOIN users u
-             ON u.id = ps.project_owner_id
-           WHERE ps.shared_with_user_id = ? AND p.deleted_at IS NULL AND p.is_inbox = 0 AND u.status = 'active'`
-        ).bind(userId),
-        env.DB.prepare(
-          `SELECT s.user_id AS project_owner_id, s.id, s.project_id, s.name, s.sort_order, s.collapsed, s.created_at, s.updated_at
-           FROM project_shares ps
-           INNER JOIN user_projects p
-             ON p.user_id = ps.project_owner_id AND p.id = ps.project_id
-           INNER JOIN users u
-             ON u.id = ps.project_owner_id
-           INNER JOIN user_sections s
-             ON s.user_id = ps.project_owner_id AND s.project_id = ps.project_id
-           WHERE ps.shared_with_user_id = ? AND p.deleted_at IS NULL AND p.is_inbox = 0 AND u.status = 'active' AND s.deleted_at IS NULL`
-        ).bind(userId),
-        env.DB.prepare(
-          `SELECT t.user_id AS project_owner_id, t.id, t.title, t.description, t.project_id, t.section_id, t.parent_id,
-                  t.priority, t.due_date, t.due_time, t.recurrence_json, t.label_ids_json,
-                  t.is_completed, t.completed_at, t.sort_order, t.kanban_status, t.estimated_minutes, t.created_at, t.updated_at
-           FROM project_shares ps
-           INNER JOIN user_projects p
-             ON p.user_id = ps.project_owner_id AND p.id = ps.project_id
-           INNER JOIN users u
-             ON u.id = ps.project_owner_id
-           INNER JOIN user_tasks t
-             ON t.user_id = ps.project_owner_id AND t.project_id = ps.project_id
-           WHERE ps.shared_with_user_id = ? AND p.deleted_at IS NULL AND p.is_inbox = 0 AND u.status = 'active' AND t.deleted_at IS NULL`
-        ).bind(userId),
-      ]);
+    const [
+      projRes,
+      secRes,
+      taskRes,
+      lblRes,
+      fltRes,
+      folderRes,
+      habitRes,
+      checkInRes,
+      sharedCountsRes,
+      sharedProjRes,
+      sharedSecRes,
+      sharedTaskRes,
+    ] = await env.DB.batch([
+      env.DB.prepare(
+        `SELECT id, name, color, is_favorite, is_inbox, view_mode, board_layout, folder_id, sort_order, created_at, updated_at, deleted_at
+         FROM user_projects WHERE user_id = ? AND ${filterClause}`
+      ).bind(...bindParams),
+      env.DB.prepare(
+        `SELECT id, project_id, name, sort_order, collapsed, created_at, updated_at, deleted_at
+         FROM user_sections WHERE user_id = ? AND ${filterClause}`
+      ).bind(...bindParams),
+      env.DB.prepare(
+        `SELECT id, title, description, project_id, section_id, parent_id, priority, due_date, due_time,
+                recurrence_json, label_ids_json, is_completed, completed_at, sort_order, kanban_status, estimated_minutes, created_at, updated_at, deleted_at
+         FROM user_tasks WHERE user_id = ? AND ${filterClause}`
+      ).bind(...bindParams),
+      env.DB.prepare(
+        `SELECT id, name, color, is_favorite, sort_order, updated_at, deleted_at
+         FROM user_labels WHERE user_id = ? AND ${filterClause}`
+      ).bind(...bindParams),
+      env.DB.prepare(
+        `SELECT id, name, query, color, is_favorite, sort_order, updated_at, deleted_at
+         FROM user_filters WHERE user_id = ? AND ${filterClause}`
+      ).bind(...bindParams),
+      env.DB.prepare(
+        `SELECT id, name, color, collapsed, sort_order, created_at, updated_at, deleted_at
+         FROM user_folders WHERE user_id = ? AND ${filterClause}`
+      ).bind(...bindParams),
+      env.DB.prepare(
+        `SELECT id, name, description, icon, color, frequency_json, goal_type, target_value, step_value,
+                unit, auto_log, reminders_json, time_of_day, pomodoro_minutes, archived, sort_order, created_at, updated_at, deleted_at
+         FROM user_habits WHERE user_id = ? AND ${filterClause}`
+      ).bind(...bindParams),
+      env.DB.prepare(
+        `SELECT id, habit_id, date, value, completed, note, focus_minutes, updated_at, deleted_at
+         FROM user_habit_checkins WHERE user_id = ? AND ${filterClause}`
+      ).bind(...bindParams),
+      env.DB.prepare(
+        `SELECT ps.project_id, COUNT(*) AS cnt
+         FROM project_shares ps
+         INNER JOIN users u ON u.id = ps.shared_with_user_id
+         WHERE ps.project_owner_id = ? AND u.status = 'active'
+         GROUP BY ps.project_id`
+      ).bind(userId),
+      env.DB.prepare(
+        `SELECT p.user_id AS owner_id, u.username AS owner_username, ps.role AS share_role,
+                p.id, p.name, p.color, p.is_favorite, p.is_inbox, p.view_mode, p.board_layout, p.sort_order, p.created_at, p.updated_at
+         FROM project_shares ps
+         INNER JOIN user_projects p
+           ON p.user_id = ps.project_owner_id AND p.id = ps.project_id
+         INNER JOIN users u
+           ON u.id = ps.project_owner_id
+         WHERE ps.shared_with_user_id = ? AND p.deleted_at IS NULL AND p.is_inbox = 0 AND u.status = 'active'`
+      ).bind(userId),
+      env.DB.prepare(
+        `SELECT s.user_id AS project_owner_id, s.id, s.project_id, s.name, s.sort_order, s.collapsed, s.created_at, s.updated_at
+         FROM project_shares ps
+         INNER JOIN user_projects p
+           ON p.user_id = ps.project_owner_id AND p.id = ps.project_id
+         INNER JOIN users u
+           ON u.id = ps.project_owner_id
+         INNER JOIN user_sections s
+           ON s.user_id = ps.project_owner_id AND s.project_id = ps.project_id
+         WHERE ps.shared_with_user_id = ? AND p.deleted_at IS NULL AND p.is_inbox = 0 AND u.status = 'active' AND s.deleted_at IS NULL`
+      ).bind(userId),
+      env.DB.prepare(
+        `SELECT t.user_id AS project_owner_id, t.id, t.title, t.description, t.project_id, t.section_id, t.parent_id,
+                t.priority, t.due_date, t.due_time, t.recurrence_json, t.label_ids_json,
+                t.is_completed, t.completed_at, t.sort_order, t.kanban_status, t.estimated_minutes, t.created_at, t.updated_at
+         FROM project_shares ps
+         INNER JOIN user_projects p
+           ON p.user_id = ps.project_owner_id AND p.id = ps.project_id
+         INNER JOIN users u
+           ON u.id = ps.project_owner_id
+         INNER JOIN user_tasks t
+           ON t.user_id = ps.project_owner_id AND t.project_id = ps.project_id
+         WHERE ps.shared_with_user_id = ? AND p.deleted_at IS NULL AND p.is_inbox = 0 AND u.status = 'active' AND t.deleted_at IS NULL`
+      ).bind(userId),
+    ]);
 
     const sharedCounts: Record<string, number> = {};
     for (const r of (sharedCountsRes.results ?? []) as Array<{ project_id: string; cnt: number }>) {
@@ -630,6 +889,7 @@ export async function handleSyncRoute(
       id: r.id,
       name: r.name,
       color: r.color,
+      folderId: r.folder_id ?? null,
       isFavorite: Boolean(r.is_favorite),
       isInbox: Boolean(r.is_inbox),
       viewMode: r.board_layout === 'workflow' ? 'workflow' : r.view_mode,
@@ -710,6 +970,66 @@ export async function handleSyncRoute(
       deletedAt: r.deleted_at,
     }));
 
+    const folders = ((folderRes.results ?? []) as unknown as DbFolderRow[]).map((r) => ({
+      id: r.id,
+      name: r.name,
+      color: r.color,
+      collapsed: Boolean(r.collapsed),
+      order: r.sort_order,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      deletedAt: r.deleted_at,
+    }));
+
+    const habits = ((habitRes.results ?? []) as unknown as DbHabitRow[]).map((r) => {
+      let frequency = { type: 'specific_days', daysOfWeek: [1, 2, 3, 4, 5, 6, 0] };
+      try {
+        frequency = JSON.parse(r.frequency_json);
+      } catch {
+        // fallback
+      }
+      let reminders: string[] = [];
+      try {
+        const parsed = JSON.parse(r.reminders_json);
+        if (Array.isArray(parsed)) reminders = parsed;
+      } catch {
+        reminders = [];
+      }
+      return {
+        id: r.id,
+        name: r.name,
+        description: r.description,
+        icon: r.icon,
+        color: r.color,
+        frequency,
+        goalType: r.goal_type,
+        targetValue: r.target_value,
+        stepValue: r.step_value,
+        unit: r.unit,
+        autoLog: Boolean(r.auto_log),
+        reminders,
+        timeOfDay: r.time_of_day,
+        pomodoroMinutes: r.pomodoro_minutes ?? null,
+        archived: Boolean(r.archived),
+        order: r.sort_order,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+        deletedAt: r.deleted_at,
+      };
+    });
+
+    const habitCheckIns = ((checkInRes.results ?? []) as unknown as DbHabitCheckInRow[]).map((r) => ({
+      id: r.id,
+      habitId: r.habit_id,
+      date: r.date,
+      value: r.value,
+      completed: Boolean(r.completed),
+      note: r.note,
+      focusMinutes: r.focus_minutes,
+      updatedAt: r.updated_at,
+      deletedAt: r.deleted_at,
+    }));
+
     return withRefreshedCookie(
       jsonResponse({
         full: isFull,
@@ -719,6 +1039,9 @@ export async function handleSyncRoute(
         tasks,
         labels,
         filters,
+        folders,
+        habits,
+        habitCheckIns,
         sharedCounts,
         shared: {
           projects: sharedProjects,
@@ -955,6 +1278,18 @@ export async function handleSyncRoute(
       ).bind(now, now, seq, userId),
       env.DB.prepare(
         `UPDATE user_filters SET deleted_at = ?, updated_at = ?, sync_seq = ?
+         WHERE user_id = ? AND deleted_at IS NULL`
+      ).bind(now, now, seq, userId),
+      env.DB.prepare(
+        `UPDATE user_folders SET deleted_at = ?, updated_at = ?, sync_seq = ?
+         WHERE user_id = ? AND deleted_at IS NULL`
+      ).bind(now, now, seq, userId),
+      env.DB.prepare(
+        `UPDATE user_habits SET deleted_at = ?, updated_at = ?, sync_seq = ?
+         WHERE user_id = ? AND deleted_at IS NULL`
+      ).bind(now, now, seq, userId),
+      env.DB.prepare(
+        `UPDATE user_habit_checkins SET deleted_at = ?, updated_at = ?, sync_seq = ?
          WHERE user_id = ? AND deleted_at IS NULL`
       ).bind(now, now, seq, userId),
     ];

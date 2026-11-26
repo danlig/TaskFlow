@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 interface ShortcutHandlers {
   onQuickAdd: () => void;
   onSearch: () => void;
+  onModeSwitcher: () => void;
   onEscape: () => void;
 }
 
@@ -12,7 +13,12 @@ function isEditableElement(el: EventTarget | null): boolean {
   return tag === 'input' || tag === 'textarea' || tag === 'select' || el.isContentEditable;
 }
 
-export function useKeyboardShortcuts({ onQuickAdd, onSearch, onEscape }: ShortcutHandlers) {
+export function useKeyboardShortcuts({
+  onQuickAdd,
+  onSearch,
+  onModeSwitcher,
+  onEscape,
+}: ShortcutHandlers) {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -23,6 +29,12 @@ export function useKeyboardShortcuts({ onQuickAdd, onSearch, onEscape }: Shortcu
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         onSearch();
+        return;
+      }
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        onModeSwitcher();
         return;
       }
 
@@ -38,5 +50,5 @@ export function useKeyboardShortcuts({ onQuickAdd, onSearch, onEscape }: Shortcu
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onQuickAdd, onSearch, onEscape]);
+  }, [onQuickAdd, onSearch, onModeSwitcher, onEscape]);
 }

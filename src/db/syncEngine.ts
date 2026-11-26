@@ -1,5 +1,15 @@
 import { ApiError, api, type SyncPullResponse, type SyncPushItemPayload } from '../api/client';
-import { INBOX_PROJECT_ID, type Label, type Project, type SavedFilter, type Section, type Task } from '../types/todo';
+import {
+  INBOX_PROJECT_ID,
+  type Habit,
+  type HabitCheckIn,
+  type Label,
+  type Project,
+  type ProjectFolder,
+  type SavedFilter,
+  type Section,
+  type Task,
+} from '../types/todo';
 import { db } from './database';
 import { clearSampleData, ensureInboxAndSettings } from './seed';
 
@@ -16,6 +26,7 @@ function serializeProject(p: Project, fallbackNow: number): SyncPushItemPayload 
     data: {
       name: p.name,
       color: p.color,
+      folderId: p.folderId ?? null,
       isFavorite: p.isFavorite,
       isInbox: p.id === INBOX_PROJECT_ID ? true : p.isInbox,
       viewMode: p.viewMode,
@@ -101,14 +112,77 @@ function serializeFilter(f: SavedFilter, fallbackNow: number): SyncPushItemPaylo
   };
 }
 
+function serializeFolder(f: ProjectFolder, fallbackNow: number): SyncPushItemPayload {
+  const updatedAt = f.updatedAt ?? f.createdAt ?? fallbackNow;
+  return {
+    entityType: 'folder',
+    id: f.id,
+    updatedAt,
+    data: {
+      name: f.name,
+      color: f.color,
+      collapsed: f.collapsed,
+      order: f.order,
+      createdAt: f.createdAt,
+    },
+  };
+}
+
+function serializeHabit(h: Habit, fallbackNow: number): SyncPushItemPayload {
+  const updatedAt = h.updatedAt ?? h.createdAt ?? fallbackNow;
+  return {
+    entityType: 'habit',
+    id: h.id,
+    updatedAt,
+    data: {
+      name: h.name,
+      description: h.description,
+      icon: h.icon,
+      color: h.color,
+      frequency: h.frequency,
+      goalType: h.goalType,
+      targetValue: h.targetValue,
+      stepValue: h.stepValue,
+      unit: h.unit,
+      autoLog: h.autoLog,
+      reminders: h.reminders,
+      timeOfDay: h.timeOfDay,
+      pomodoroMinutes: h.pomodoroMinutes ?? null,
+      archived: h.archived,
+      order: h.order,
+      createdAt: h.createdAt,
+    },
+  };
+}
+
+function serializeHabitCheckIn(c: HabitCheckIn, fallbackNow: number): SyncPushItemPayload {
+  const updatedAt = c.updatedAt ?? fallbackNow;
+  return {
+    entityType: 'habit_checkin',
+    id: c.id,
+    updatedAt,
+    data: {
+      habitId: c.habitId,
+      date: c.date,
+      value: c.value,
+      completed: c.completed,
+      note: c.note,
+      focusMinutes: c.focusMinutes,
+    },
+  };
+}
+
 async function collectAllRealLocalItems(includeDefaultInbox: boolean): Promise<SyncPushItemPayload[]> {
   const now = Date.now();
-  const [projects, sections, tasks, labels, filters] = await Promise.all([
+  const [projects, sections, tasks, labels, filters, folders, habits, habitCheckIns] = await Promise.all([
     db.projects.toArray(),
     db.sections.toArray(),
     db.tasks.toArray(),
     db.labels.toArray(),
     db.filters.toArray(),
+    db.folders.toArray(),
+    db.habits.toArray(),
+    db.habitCheckIns.toArray(),
   ]);
 
   const items: SyncPushItemPayload[] = [];
@@ -132,6 +206,15 @@ async function collectAllRealLocalItems(includeDefaultInbox: boolean): Promise<S
   for (const f of filters) {
     if (!f.isSample) items.push(serializeFilter(f, now));
   }
+  for (const folder of folders) {
+    if (!folder.isSample) items.push(serializeFolder(folder, now));
+  }
+  for (const h of habits) {
+    items.push(serializeHabit(h, now));
+  }
+  for (const c of habitCheckIns) {
+    items.push(serializeHabitCheckIn(c, now));
+  }
   return items;
 }
 
@@ -149,22 +232,29 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
 
   await db.transaction(
     'rw',
-    [db.projects, db.sections, db.tasks, db.labels, db.filters],
+    [db.projects, db.sections, db.tasks, db.labels, db.filters, db.folders, db.habits, db.habitCheckIns],
     async () => {
       if (pull.full) {
-        const [localProjs, localSecs, localTasks, localLabels, localFilters] = await Promise.all([
-          db.projects.toArray(),
-          db.sections.toArray(),
-          db.tasks.toArray(),
-          db.labels.toArray(),
-          db.filters.toArray(),
-        ]);
+        const [localProjs, localSecs, localTasks, localLabels, localFilters, localFolders, localHabits, localCheckIns] =
+          await Promise.all([
+            db.projects.toArray(),
+            db.sections.toArray(),
+            db.tasks.toArray(),
+            db.labels.toArray(),
+            db.filters.toArray(),
+            db.folders.toArray(),
+            db.habits.toArray(),
+            db.habitCheckIns.toArray(),
+          ]);
 
         const remoteProjIds = new Set(pull.projects.map((p) => p.id));
         const remoteSecIds = new Set(pull.sections.map((s) => s.id));
         const remoteTaskIds = new Set(pull.tasks.map((t) => t.id));
         const remoteLabelIds = new Set(pull.labels.map((l) => l.id));
         const remoteFilterIds = new Set(pull.filters.map((f) => f.id));
+        const remoteFolderIds = new Set((pull.folders ?? []).map((f) => f.id));
+        const remoteHabitIds = new Set((pull.habits ?? []).map((h) => h.id));
+        const remoteCheckInIds = new Set((pull.habitCheckIns ?? []).map((c) => c.id));
 
         const delProjs = localProjs
           .filter(
@@ -187,6 +277,15 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
         const delFilters = localFilters
           .filter((f) => !remoteFilterIds.has(f.id) && !pendingByKey.has(`filter:${f.id}`))
           .map((f) => f.id);
+        const delFolders = localFolders
+          .filter((f) => !remoteFolderIds.has(f.id) && !pendingByKey.has(`folder:${f.id}`))
+          .map((f) => f.id);
+        const delHabits = localHabits
+          .filter((h) => !remoteHabitIds.has(h.id) && !pendingByKey.has(`habit:${h.id}`))
+          .map((h) => h.id);
+        const delCheckIns = localCheckIns
+          .filter((c) => !remoteCheckInIds.has(c.id) && !pendingByKey.has(`habit_checkin:${c.id}`))
+          .map((c) => c.id);
 
         await Promise.all([
           delProjs.length > 0 ? db.projects.bulkDelete(delProjs) : Promise.resolve(),
@@ -194,6 +293,9 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
           delTasks.length > 0 ? db.tasks.bulkDelete(delTasks) : Promise.resolve(),
           delLabels.length > 0 ? db.labels.bulkDelete(delLabels) : Promise.resolve(),
           delFilters.length > 0 ? db.filters.bulkDelete(delFilters) : Promise.resolve(),
+          delFolders.length > 0 ? db.folders.bulkDelete(delFolders) : Promise.resolve(),
+          delHabits.length > 0 ? db.habits.bulkDelete(delHabits) : Promise.resolve(),
+          delCheckIns.length > 0 ? db.habitCheckIns.bulkDelete(delCheckIns) : Promise.resolve(),
         ]);
       }
 
@@ -208,6 +310,7 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
             id: p.id,
             name: p.name,
             color: p.color,
+            folderId: p.folderId ?? null,
             isFavorite: p.isFavorite,
             isInbox: p.id === INBOX_PROJECT_ID ? true : p.isInbox,
             viewMode: p.viewMode,
@@ -316,6 +419,73 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
             order: f.order,
             updatedAt: f.updatedAt,
             isSample: false,
+          });
+        }
+      }
+
+      for (const folder of pull.folders ?? []) {
+        const pending = pendingByKey.get(`folder:${folder.id}`);
+        if (pending && pending.updatedAt > folder.updatedAt) continue;
+        if (folder.deletedAt !== null) {
+          await db.folders.delete(folder.id);
+        } else {
+          await db.folders.put({
+            id: folder.id,
+            name: folder.name,
+            color: folder.color,
+            collapsed: folder.collapsed,
+            order: folder.order,
+            createdAt: folder.createdAt,
+            updatedAt: folder.updatedAt,
+            isSample: false,
+          });
+        }
+      }
+
+      for (const h of pull.habits ?? []) {
+        const pending = pendingByKey.get(`habit:${h.id}`);
+        if (pending && pending.updatedAt > h.updatedAt) continue;
+        if (h.deletedAt !== null) {
+          await db.habits.delete(h.id);
+        } else {
+          await db.habits.put({
+            id: h.id,
+            name: h.name,
+            description: h.description,
+            icon: h.icon,
+            color: h.color,
+            frequency: h.frequency,
+            goalType: h.goalType,
+            targetValue: h.targetValue,
+            stepValue: h.stepValue,
+            unit: h.unit,
+            autoLog: h.autoLog,
+            reminders: h.reminders,
+            timeOfDay: h.timeOfDay,
+            pomodoroMinutes: h.pomodoroMinutes ?? null,
+            archived: h.archived,
+            order: h.order,
+            createdAt: h.createdAt,
+            updatedAt: h.updatedAt,
+          });
+        }
+      }
+
+      for (const c of pull.habitCheckIns ?? []) {
+        const pending = pendingByKey.get(`habit_checkin:${c.id}`);
+        if (pending && pending.updatedAt > c.updatedAt) continue;
+        if (c.deletedAt !== null) {
+          await db.habitCheckIns.delete(c.id);
+        } else {
+          await db.habitCheckIns.put({
+            id: c.id,
+            habitId: c.habitId,
+            date: c.date,
+            value: c.value,
+            completed: c.completed,
+            note: c.note,
+            focusMinutes: c.focusMinutes,
+            updatedAt: c.updatedAt,
           });
         }
       }
@@ -559,6 +729,21 @@ export async function performIncrementalSync(userId: string): Promise<number> {
           case 'filter': {
             const f = await db.filters.get(entry.entityId);
             if (f && !f.isSample) itemPayload = serializeFilter(f, now);
+            break;
+          }
+          case 'folder': {
+            const folder = await db.folders.get(entry.entityId);
+            if (folder && !folder.isSample) itemPayload = serializeFolder(folder, now);
+            break;
+          }
+          case 'habit': {
+            const h = await db.habits.get(entry.entityId);
+            if (h) itemPayload = serializeHabit(h, now);
+            break;
+          }
+          case 'habit_checkin': {
+            const c = await db.habitCheckIns.get(entry.entityId);
+            if (c) itemPayload = serializeHabitCheckIn(c, now);
             break;
           }
         }

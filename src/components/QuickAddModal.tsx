@@ -11,6 +11,7 @@ interface QuickAddModalProps {
   labels: Label[];
   defaultProjectId: string;
   defaultDueDate?: string | null;
+  defaultDueTime?: string | null;
   onCreateTask: (values: TaskComposerValues) => Promise<void>;
   onClose: () => void;
 }
@@ -22,6 +23,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   labels,
   defaultProjectId,
   defaultDueDate,
+  defaultDueTime,
   onCreateTask,
   onClose,
 }) => {
@@ -58,6 +60,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
           labels={labels}
           defaultProjectId={defaultProjectId}
           defaultDueDate={defaultDueDate}
+          defaultDueTime={defaultDueTime}
           submitLabel="Aggiungi attività"
           onSubmit={async (values) => {
             await onCreateTask(values);

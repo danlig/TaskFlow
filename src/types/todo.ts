@@ -16,6 +16,7 @@ export interface Project {
   id: string;
   name: string;
   color: string;
+  folderId?: string | null;
   isFavorite: boolean;
   isInbox: boolean;
   viewMode: 'list' | 'board' | 'workflow';
@@ -27,6 +28,61 @@ export interface Project {
   ownerUsername?: string;
   shareRole?: ProjectRole;
   sharedCount?: number;
+}
+
+export interface ProjectFolder {
+  id: string;
+  name: string;
+  color: string;
+  collapsed: boolean;
+  order: number;
+  createdAt: number;
+  updatedAt?: number;
+  isSample?: boolean;
+}
+
+export type HabitFrequencyType = 'specific_days' | 'times_per_week' | 'interval';
+export type HabitGoalType = 'binary' | 'quantitative';
+export type HabitTimeOfDay = 'morning' | 'afternoon' | 'evening' | 'anytime';
+
+export interface HabitFrequency {
+  type: HabitFrequencyType;
+  daysOfWeek?: number[]; // 0 = Domenica .. 6 = Sabato
+  timesPerWeek?: number; // 1..7
+  intervalDays?: number; // >= 1
+  startDate?: string; // YYYY-MM-DD
+}
+
+export interface Habit {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+  color: string;
+  frequency: HabitFrequency;
+  goalType: HabitGoalType;
+  targetValue: number;
+  stepValue: number;
+  unit: string;
+  autoLog: boolean;
+  reminders: string[]; // HH:mm[]
+  timeOfDay: HabitTimeOfDay;
+  pomodoroMinutes?: number | null;
+  archived: boolean;
+  order: number;
+  createdAt: number;
+  updatedAt?: number;
+}
+
+export interface HabitCheckIn {
+  id: string; // `${habitId}:${date}`
+  habitId: string;
+  date: string; // YYYY-MM-DD
+  value: number;
+  completed: boolean;
+  note: string;
+  focusMinutes: number;
+  updatedAt: number;
 }
 
 export interface Section {
@@ -112,7 +168,15 @@ export interface AdminUser extends AuthUser {
   approvedBy: string | null;
 }
 
-export type SyncEntityType = 'project' | 'section' | 'task' | 'label' | 'filter';
+export type SyncEntityType =
+  | 'project'
+  | 'section'
+  | 'task'
+  | 'label'
+  | 'filter'
+  | 'folder'
+  | 'habit'
+  | 'habit_checkin';
 
 export interface SyncOutboxEntry {
   key: string; // `${entityType}:${entityId}`
@@ -170,6 +234,7 @@ export type ViewSelection =
   | { type: 'today' }
   | { type: 'upcoming' }
   | { type: 'calendar' }
+  | { type: 'habits' }
   | { type: 'filters-labels' }
   | { type: 'completed' }
   | { type: 'project'; projectId: string }

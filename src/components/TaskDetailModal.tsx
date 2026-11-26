@@ -158,6 +158,12 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
     setNewSubtaskTitle('');
   };
 
+  const handleSaveAndClose = async () => {
+    await commitTitle();
+    await commitDescription();
+    onClose();
+  };
+
   return (
     <BottomSheet
       isOpen={Boolean(task)}
@@ -166,6 +172,16 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
       desktopAlign="center"
       panelClassName="bg-white dark:bg-[#1E1E1E]"
     >
+      <div
+        onKeyDown={(e) => {
+          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+            e.preventDefault();
+            e.stopPropagation();
+            void handleSaveAndClose();
+          }
+        }}
+        className="flex min-h-0 flex-1 flex-col"
+      >
       {/* Top bar */}
       <div className="flex items-center justify-between border-b border-[#EEEEEE] px-5 py-3 dark:border-[#2F2F2F]">
         <div className="flex min-w-0 items-center gap-2 text-xs text-[#666666] dark:text-[#AAAAAA]">
@@ -572,6 +588,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
             </div>
           )}
         </aside>
+      </div>
       </div>
     </BottomSheet>
   );

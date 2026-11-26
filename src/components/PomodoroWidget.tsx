@@ -14,12 +14,13 @@ import {
   X,
 } from 'lucide-react';
 import { usePomodoro, type PomodoroPhase } from '../context/PomodoroContext';
-import { PRIORITY_CONFIG, type Priority, type Project, type Task } from '../types/todo';
+import { PRIORITY_CONFIG, type Habit, type Priority, type Project, type Task } from '../types/todo';
 import { BottomSheet } from './BottomSheet';
 
 interface PomodoroWidgetProps {
   tasks: Task[];
   projects: Project[];
+  habits: Habit[];
   onToggleComplete: (task: Task) => void;
 }
 
@@ -51,6 +52,7 @@ function parseCustomTimeInput(raw: string): number | null {
 export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
   tasks,
   projects,
+  habits,
   onToggleComplete,
 }) => {
   const {
@@ -58,11 +60,13 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
     secondsLeft,
     isRunning,
     taskId,
+    habitId,
     completedPomodoros,
     durations,
     panelOpen,
     setPanelOpen,
     setTaskId,
+    setHabitId,
     start,
     pause,
     reset,
@@ -74,6 +78,7 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
 
   const [editingTime, setEditingTime] = useState(false);
   const [timeInput, setTimeInput] = useState('');
+  const [linkMode, setLinkMode] = useState<'task' | 'habit'>('task');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterProjectId, setFilterProjectId] = useState<string>('all');
   const [filterPriority, setFilterPriority] = useState<Priority | 0>(0);
@@ -98,6 +103,8 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
   }, [activeTasks, filterPriority, filterProjectId, searchQuery]);
 
   const linkedTask = taskId ? tasks.find((t) => t.id === taskId) ?? null : null;
+  const linkedHabit = habitId ? habits.find((h) => h.id === habitId) ?? null : null;
+  const activeHabits = useMemo(() => habits.filter((h) => !h.archived), [habits]);
   const totalPhaseSeconds = durations[phase] * 60;
   const progressPct =
     totalPhaseSeconds > 0
@@ -105,7 +112,7 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
       : 0;
 
   const isDefaultIdle =
-    !isRunning && phase === 'focus' && secondsLeft === durations.focus * 60 && !taskId;
+    !isRunning && phase === 'focus' && secondsLeft === durations.focus * 60 && !taskId && !habitId;
 
   const openTimeEditor = () => {
     setTimeInput(formatTimerMMSS(secondsLeft));
@@ -150,6 +157,11 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
               {linkedTask && (
                 <div className="max-w-[130px] truncate text-[10px] text-[#777777] dark:text-[#AAAAAA]">
                   {linkedTask.title}
+                </div>
+              )}
+              {!linkedTask && linkedHabit && (
+                <div className="max-w-[130px] truncate text-[10px] text-[#777777] dark:text-[#AAAAAA]">
+                  {linkedHabit.icon} {linkedHabit.name}
                 </div>
               )}
             </div>
@@ -331,12 +343,33 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
             </div>
           </div>
 
-          {/* Searchable & filterable task selector */}
+          {/* Searchable & filterable task / habit selector */}
           <div className="space-y-2.5 rounded-xl border border-[#EEEEEE] p-3.5 dark:border-[#333333]">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-[#555555] dark:text-[#AAAAAA]">
-                Attività associata
-              </span>
+              <div className="flex items-center gap-1 rounded-lg bg-[#F3F2EF] p-0.5 text-[11px] dark:bg-[#2E2E2E]">
+                <button
+                  type="button"
+                  onClick={() => setLinkMode('task')}
+                  className={`rounded-md px-2 py-1 font-semibold ${
+                    linkMode === 'task'
+                      ? 'bg-white text-[#202020] shadow-2xs dark:bg-[#1E1E1E] dark:text-white'
+                      : 'text-[#666666] dark:text-[#AAAAAA]'
+                  }`}
+                >
+                  Attività
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLinkMode('habit')}
+                  className={`rounded-md px-2 py-1 font-semibold ${
+                    linkMode === 'habit'
+                      ? 'bg-white text-[#202020] shadow-2xs dark:bg-[#1E1E1E] dark:text-white'
+                      : 'text-[#666666] dark:text-[#AAAAAA]'
+                  }`}
+                >
+                  Abitudini
+                </button>
+              </div>
               {linkedTask && (
                 <div className="flex items-center gap-1.5">
                   {!linkedTask.isCompleted && (
@@ -361,6 +394,15 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
                   </button>
                 </div>
               )}
+              {linkedHabit && (
+                <button
+                  type="button"
+                  onClick={() => setHabitId(null)}
+                  className="rounded-lg px-2 py-1 text-[11px] font-medium text-[#777777] hover:bg-[#F2F2F2] dark:hover:bg-[#333333]"
+                >
+                  Scollega
+                </button>
+              )}
             </div>
 
             {linkedTask && (
@@ -369,84 +411,129 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
               </div>
             )}
 
-            <div className="flex flex-wrap gap-1.5">
-              <div className="relative min-w-[140px] flex-1">
-                <Search className="pointer-events-none absolute top-2.5 left-2.5 h-3.5 w-3.5 text-[#888888]" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cerca attività..."
-                  className="w-full rounded-lg border border-[#E0E0E0] bg-white py-1.5 pr-2 pl-8 text-xs outline-none focus:border-[#DC4C3E] dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
-                />
+            {linkedHabit && (
+              <div className="rounded-lg border border-[#EB8909]/40 bg-[#EB8909]/10 px-2.5 py-2 text-xs font-semibold text-[#202020] dark:text-[#EDEDED]">
+                {linkedHabit.icon} {linkedHabit.name} (completerà l&apos;abitudine a fine focus)
               </div>
+            )}
 
-              <select
-                value={filterProjectId}
-                onChange={(e) => setFilterProjectId(e.target.value)}
-                className="rounded-lg border border-[#E0E0E0] bg-white px-2 py-1.5 text-xs outline-none dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
-              >
-                <option value="all">Tutti i progetti</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+            {linkMode === 'habit' ? (
+              <div className="max-h-40 space-y-1 overflow-y-auto">
+                {activeHabits.length === 0 ? (
+                  <div className="py-2 text-center text-[11px] text-[#888888]">
+                    Nessuna abitudine attiva.
+                  </div>
+                ) : (
+                  activeHabits.map((h) => {
+                    const selected = h.id === habitId;
+                    return (
+                      <button
+                        key={h.id}
+                        type="button"
+                        onClick={() => setHabitId(selected ? null : h.id)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                          selected
+                            ? 'bg-[#EB8909]/15 font-semibold text-[#AD6200] dark:text-[#FFB84D]'
+                            : 'hover:bg-[#F5F4F1] dark:hover:bg-[#303030]'
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <span>{h.icon}</span>
+                          <span className="truncate">{h.name}</span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-1.5">
+                          {h.pomodoroMinutes && (
+                            <span className="text-[10px] text-[#888888]">{h.pomodoroMinutes}m</span>
+                          )}
+                          {selected && <Check className="h-3.5 w-3.5" />}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap gap-1.5">
+                  <div className="relative min-w-[140px] flex-1">
+                    <Search className="pointer-events-none absolute top-2.5 left-2.5 h-3.5 w-3.5 text-[#888888]" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Cerca attività..."
+                      className="w-full rounded-lg border border-[#E0E0E0] bg-white py-1.5 pr-2 pl-8 text-xs outline-none focus:border-[#DC4C3E] dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+                    />
+                  </div>
 
-              <select
-                value={filterPriority}
-                onChange={(e) => setFilterPriority(Number(e.target.value) as Priority | 0)}
-                className="rounded-lg border border-[#E0E0E0] bg-white px-2 py-1.5 text-xs outline-none dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
-              >
-                <option value={0}>Tutte</option>
-                <option value={1}>P1</option>
-                <option value={2}>P2</option>
-                <option value={3}>P3</option>
-                <option value={4}>P4</option>
-              </select>
-            </div>
+                  <select
+                    value={filterProjectId}
+                    onChange={(e) => setFilterProjectId(e.target.value)}
+                    className="rounded-lg border border-[#E0E0E0] bg-white px-2 py-1.5 text-xs outline-none dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+                  >
+                    <option value="all">Tutti i progetti</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
 
-            <div className="max-h-36 space-y-1 overflow-y-auto">
-              {filteredTasks.length === 0 ? (
-                <div className="py-2 text-center text-[11px] text-[#888888]">
-                  Nessuna attività trovata.
+                  <select
+                    value={filterPriority}
+                    onChange={(e) => setFilterPriority(Number(e.target.value) as Priority | 0)}
+                    className="rounded-lg border border-[#E0E0E0] bg-white px-2 py-1.5 text-xs outline-none dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+                  >
+                    <option value={0}>Tutte</option>
+                    <option value={1}>P1</option>
+                    <option value={2}>P2</option>
+                    <option value={3}>P3</option>
+                    <option value={4}>P4</option>
+                  </select>
                 </div>
-              ) : (
-                filteredTasks.map((t) => {
-                  const proj = projectsById.get(t.projectId);
-                  const selected = t.id === taskId;
-                  return (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => setTaskId(selected ? null : t.id)}
-                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
-                        selected
-                          ? 'bg-[#DC4C3E]/10 font-semibold text-[#DC4C3E]'
-                          : 'hover:bg-[#F5F4F1] dark:hover:bg-[#303030]'
-                      }`}
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span
-                          className="h-2 w-2 shrink-0 rounded-full"
-                          style={{ backgroundColor: PRIORITY_CONFIG[t.priority].color }}
-                        />
-                        <span className="truncate">{t.title}</span>
-                      </span>
-                      <span className="flex shrink-0 items-center gap-1.5">
-                        {proj && (
-                          <span className="max-w-[80px] truncate text-[10px] text-[#888888]">
-                            {proj.name}
+
+                <div className="max-h-36 space-y-1 overflow-y-auto">
+                  {filteredTasks.length === 0 ? (
+                    <div className="py-2 text-center text-[11px] text-[#888888]">
+                      Nessuna attività trovata.
+                    </div>
+                  ) : (
+                    filteredTasks.map((t) => {
+                      const proj = projectsById.get(t.projectId);
+                      const selected = t.id === taskId;
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          onClick={() => setTaskId(selected ? null : t.id)}
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                            selected
+                              ? 'bg-[#DC4C3E]/10 font-semibold text-[#DC4C3E]'
+                              : 'hover:bg-[#F5F4F1] dark:hover:bg-[#303030]'
+                          }`}
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: PRIORITY_CONFIG[t.priority].color }}
+                            />
+                            <span className="truncate">{t.title}</span>
                           </span>
-                        )}
-                        {selected && <Check className="h-3.5 w-3.5" />}
-                      </span>
-                    </button>
-                  );
-                })
-              )}
-            </div>
+                          <span className="flex shrink-0 items-center gap-1.5">
+                            {proj && (
+                              <span className="max-w-[80px] truncate text-[10px] text-[#888888]">
+                                {proj.name}
+                              </span>
+                            )}
+                            {selected && <Check className="h-3.5 w-3.5" />}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </div>
       </BottomSheet>

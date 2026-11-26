@@ -2,10 +2,13 @@ import Dexie, { type Table } from 'dexie';
 import {
   INBOX_PROJECT_ID,
   type AppSettings,
+  type Habit,
+  type HabitCheckIn,
   type KanbanStatus,
   type Label,
   type Priority,
   type Project,
+  type ProjectFolder,
   type RecurrenceRule,
   type SavedFilter,
   type Section,
@@ -23,6 +26,9 @@ export class TodoDatabase extends Dexie {
   tasks!: Table<Task, string>;
   labels!: Table<Label, string>;
   filters!: Table<SavedFilter, string>;
+  folders!: Table<ProjectFolder, string>;
+  habits!: Table<Habit, string>;
+  habitCheckIns!: Table<HabitCheckIn, string>;
   settings!: Table<AppSettings, string>;
   syncOutbox!: Table<SyncOutboxEntry, string>;
   syncMeta!: Table<SyncMetaState, string>;
@@ -85,6 +91,19 @@ export class TodoDatabase extends Dexie {
             }),
         ]);
       });
+    this.version(3).stores({
+      projects: 'id, order, isFavorite, isInbox, folderId',
+      sections: 'id, projectId, order',
+      tasks: 'id, projectId, sectionId, parentId, dueDate, isCompleted, order, *labelIds',
+      labels: 'id, name, order, isFavorite',
+      filters: 'id, order, isFavorite',
+      folders: 'id, order',
+      habits: 'id, order, archived, timeOfDay',
+      habitCheckIns: 'id, habitId, date, [habitId+date]',
+      settings: 'id',
+      syncOutbox: 'key, entityType, updatedAt',
+      syncMeta: 'id',
+    });
   }
 }
 
@@ -514,6 +533,7 @@ export async function restoreTaskDueDates(
 export async function createProject(input: {
   name: string;
   color: string;
+  folderId?: string | null;
   isFavorite?: boolean;
   viewMode?: 'list' | 'board' | 'workflow';
 }): Promise<Project> {
@@ -524,6 +544,7 @@ export async function createProject(input: {
     id: createId(),
     name: input.name.trim(),
     color: input.color,
+    folderId: input.folderId ?? null,
     isFavorite: input.isFavorite ?? false,
     isInbox: false,
     viewMode: input.viewMode ?? 'list',
@@ -796,6 +817,9 @@ export async function resetLocalDatabaseForLogout(): Promise<void> {
       db.tasks,
       db.labels,
       db.filters,
+      db.folders,
+      db.habits,
+      db.habitCheckIns,
       db.syncOutbox,
       db.syncMeta,
       db.settings,
@@ -807,6 +831,9 @@ export async function resetLocalDatabaseForLogout(): Promise<void> {
         db.tasks.clear(),
         db.labels.clear(),
         db.filters.clear(),
+        db.folders.clear(),
+        db.habits.clear(),
+        db.habitCheckIns.clear(),
         db.syncOutbox.clear(),
         db.syncMeta.clear(),
       ]);
@@ -832,4 +859,360 @@ export async function resetLocalDatabaseForLogout(): Promise<void> {
       });
     }
   );
+}
+
+/* ==================== BULK TASK OPERATIONS ==================== */
+
+export async function bulkUpdateTasks(ids: string[], changes: Partial<Task>): Promise<number> {
+  if (ids.length === 0) return 0;
+  const now = Date.now();
+  let updated = 0;
+
+  await db.transaction('rw', db.projects, db.tasks, db.syncOutbox, async () => {
+    for (const id of ids) {
+      const current = await db.tasks.get(id);
+      if (!current) continue;
+      const currentShare = await getProjectShareInfo(current.projectId);
+      if (currentShare.readOnly) continue;
+
+      const nextProjectId = changes.projectId ?? current.projectId;
+      const nextShare = await getProjectShareInfo(nextProjectId);
+      if (nextShare.readOnly) continue;
+      if ((currentShare.projectOwnerId ?? null) !== (nextShare.projectOwnerId ?? null)) {
+        continue;
+      }
+
+      const patch: Partial<Task> = {
+        ...changes,
+        projectOwnerId: nextShare.projectOwnerId,
+        updatedAt: now,
+        isSample: false,
+      };
+      if (changes.projectId !== undefined && changes.projectId !== current.projectId && changes.sectionId === undefined) {
+        patch.sectionId = null;
+      }
+      if (nextShare.projectOwnerId && changes.labelIds) {
+        patch.labelIds = [];
+      }
+      if (changes.dueDate !== undefined || changes.dueTime !== undefined) {
+        patch.notifiedAt = null;
+      }
+
+      const count = await db.tasks.update(id, patch);
+      if (count > 0) {
+        updated += 1;
+        await recordOutbox('task', id, 'upsert', now, nextShare.projectOwnerId);
+      }
+    }
+  });
+
+  if (updated > 0) notifyLocalMutation();
+  return updated;
+}
+
+export async function bulkCompleteTasks(ids: string[]): Promise<ToggleCompletionResult[]> {
+  if (ids.length === 0) return [];
+  const results: ToggleCompletionResult[] = [];
+  const now = Date.now();
+
+  await db.transaction('rw', db.projects, db.tasks, db.syncOutbox, async () => {
+    for (let i = 0; i < ids.length; i++) {
+      const id = ids[i];
+      const task = await db.tasks.get(id);
+      if (!task || task.isCompleted) continue;
+      const shareInfo = await getProjectShareInfo(task.projectId);
+      if (shareInfo.readOnly) continue;
+
+      const ownerId = task.projectOwnerId ?? shareInfo.projectOwnerId;
+      const previousTask: Task = { ...task };
+      let nextOccurrenceId: string | undefined;
+
+      await db.tasks.update(id, {
+        isCompleted: true,
+        completedAt: now,
+        kanbanStatus: 'done',
+        updatedAt: now,
+        isSample: false,
+      });
+      await recordOutbox('task', id, 'upsert', now, ownerId);
+
+      if (task.recurrence) {
+        const baseDate = task.dueDate ?? getTodayISO();
+        const nextDueDate = getNextOccurrence(baseDate, task.recurrence);
+        const nextTask: Task = {
+          ...task,
+          id: createId(),
+          projectOwnerId: ownerId,
+          dueDate: nextDueDate,
+          isCompleted: false,
+          completedAt: null,
+          kanbanStatus: 'todo',
+          notifiedAt: null,
+          createdAt: now + i + 1,
+          updatedAt: now + i + 1,
+          isSample: false,
+        };
+        await db.tasks.add(nextTask);
+        await recordOutbox('task', nextTask.id, 'upsert', now + i + 1, ownerId);
+        nextOccurrenceId = nextTask.id;
+      }
+
+      results.push({ previousTask, nextOccurrenceId });
+    }
+  });
+
+  if (results.length > 0) notifyLocalMutation();
+  return results;
+}
+
+export async function bulkDeleteTasks(ids: string[]): Promise<Task[]> {
+  if (ids.length === 0) return [];
+  const deletedMap = new Map<string, Task>();
+  const now = Date.now();
+
+  await db.transaction('rw', db.projects, db.tasks, db.syncOutbox, async () => {
+    const collect = async (targetId: string) => {
+      if (deletedMap.has(targetId)) return;
+      const task = await db.tasks.get(targetId);
+      if (!task) return;
+      deletedMap.set(task.id, task);
+      const children = await db.tasks.where('parentId').equals(targetId).toArray();
+      for (const child of children) {
+        await collect(child.id);
+      }
+    };
+
+    for (const id of ids) {
+      const root = await db.tasks.get(id);
+      if (!root) continue;
+      const shareInfo = await getProjectShareInfo(root.projectId);
+      if (shareInfo.readOnly) continue;
+      await collect(id);
+    }
+
+    const deleted = Array.from(deletedMap.values());
+    if (deleted.length > 0) {
+      await db.tasks.bulkDelete(deleted.map((t) => t.id));
+      for (const t of deleted) {
+        if (!t.isSample) {
+          await recordOutbox('task', t.id, 'delete', now, t.projectOwnerId);
+        }
+      }
+    }
+  });
+
+  const deleted = Array.from(deletedMap.values());
+  if (deleted.length > 0) notifyLocalMutation();
+  return deleted;
+}
+
+/* ==================== PROJECT FOLDERS ==================== */
+
+export async function createFolder(input: { name: string; color: string }): Promise<ProjectFolder> {
+  const now = Date.now();
+  const all = await db.folders.toArray();
+  const maxOrder = all.reduce((m, f) => Math.max(m, f.order), -1);
+  const folder: ProjectFolder = {
+    id: createId(),
+    name: input.name.trim(),
+    color: input.color,
+    collapsed: false,
+    order: maxOrder + 1,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await db.transaction('rw', db.folders, db.syncOutbox, async () => {
+    await db.folders.add(folder);
+    await recordOutbox('folder', folder.id, 'upsert', now);
+  });
+  notifyLocalMutation();
+  return folder;
+}
+
+export async function updateFolder(id: string, changes: Partial<ProjectFolder>): Promise<void> {
+  const now = Date.now();
+  await db.transaction('rw', db.folders, db.syncOutbox, async () => {
+    const count = await db.folders.update(id, { ...changes, updatedAt: now, isSample: false });
+    if (count > 0) {
+      await recordOutbox('folder', id, 'upsert', now);
+    }
+  });
+  notifyLocalMutation();
+}
+
+export async function deleteFolder(id: string): Promise<void> {
+  const now = Date.now();
+  await db.transaction('rw', db.folders, db.projects, db.syncOutbox, async () => {
+    const folder = await db.folders.get(id);
+    const memberProjects = await db.projects.filter((p) => p.folderId === id).toArray();
+    for (const p of memberProjects) {
+      if (!p.shareRole || p.shareRole === 'owner') {
+        await db.projects.update(p.id, { folderId: null, updatedAt: now });
+        await recordOutbox('project', p.id, 'upsert', now);
+      }
+    }
+    await db.folders.delete(id);
+    if (folder && !folder.isSample) {
+      await recordOutbox('folder', id, 'delete', now);
+    }
+  });
+  notifyLocalMutation();
+}
+
+/* ==================== HABIT TRACKER ==================== */
+
+export type CreateHabitInput = Omit<Habit, 'id' | 'order' | 'archived' | 'createdAt' | 'updatedAt'>;
+
+export async function createHabit(input: CreateHabitInput): Promise<Habit> {
+  const now = Date.now();
+  const all = await db.habits.toArray();
+  const maxOrder = all.reduce((m, h) => Math.max(m, h.order), -1);
+  const habit: Habit = {
+    ...input,
+    id: createId(),
+    name: input.name.trim(),
+    description: input.description.trim(),
+    unit: input.unit.trim(),
+    targetValue: input.goalType === 'binary' ? 1 : Math.max(1, input.targetValue),
+    stepValue: input.goalType === 'binary' ? 1 : Math.max(1, input.stepValue),
+    archived: false,
+    order: maxOrder + 1,
+    createdAt: now,
+    updatedAt: now,
+  };
+  await db.transaction('rw', db.habits, db.syncOutbox, async () => {
+    await db.habits.add(habit);
+    await recordOutbox('habit', habit.id, 'upsert', now);
+  });
+  notifyLocalMutation();
+  return habit;
+}
+
+export async function updateHabit(id: string, changes: Partial<Habit>): Promise<void> {
+  const now = Date.now();
+  await db.transaction('rw', db.habits, db.syncOutbox, async () => {
+    const count = await db.habits.update(id, { ...changes, updatedAt: now });
+    if (count > 0) {
+      await recordOutbox('habit', id, 'upsert', now);
+    }
+  });
+  notifyLocalMutation();
+}
+
+export async function deleteHabitCascade(id: string): Promise<void> {
+  const now = Date.now();
+  await db.transaction('rw', db.habits, db.habitCheckIns, db.syncOutbox, async () => {
+    const checkIns = await db.habitCheckIns.where('habitId').equals(id).toArray();
+    await db.habitCheckIns.where('habitId').equals(id).delete();
+    await db.habits.delete(id);
+    for (const c of checkIns) {
+      await recordOutbox('habit_checkin', c.id, 'delete', now);
+    }
+    await recordOutbox('habit', id, 'delete', now);
+  });
+  notifyLocalMutation();
+}
+
+export async function upsertHabitCheckIn(
+  habit: Habit,
+  date: string,
+  patch: { value?: number; completed?: boolean; note?: string; focusMinutesDelta?: number }
+): Promise<HabitCheckIn> {
+  const now = Date.now();
+  const id = `${habit.id}:${date}`;
+  let result!: HabitCheckIn;
+
+  await db.transaction('rw', db.habitCheckIns, db.syncOutbox, async () => {
+    const existing = await db.habitCheckIns.get(id);
+    const nextValue = patch.value !== undefined ? Math.max(0, patch.value) : (existing?.value ?? 0);
+    const nextCompleted =
+      patch.completed !== undefined
+        ? patch.completed
+        : habit.goalType === 'binary'
+          ? nextValue >= 1
+          : nextValue >= habit.targetValue;
+    const nextNote = patch.note !== undefined ? patch.note : (existing?.note ?? '');
+    const nextFocus = Math.max(0, (existing?.focusMinutes ?? 0) + (patch.focusMinutesDelta ?? 0));
+
+    result = {
+      id,
+      habitId: habit.id,
+      date,
+      value: nextValue,
+      completed: nextCompleted,
+      note: nextNote,
+      focusMinutes: nextFocus,
+      updatedAt: now,
+    };
+    await db.habitCheckIns.put(result);
+    await recordOutbox('habit_checkin', result.id, 'upsert', now);
+  });
+
+  notifyLocalMutation();
+  return result;
+}
+
+export async function stepHabitCheckIn(
+  habit: Habit,
+  date: string
+): Promise<{ checkIn: HabitCheckIn; justCompleted: boolean }> {
+  const existing = await db.habitCheckIns.get(`${habit.id}:${date}`);
+  const wasCompleted = Boolean(existing?.completed);
+
+  let nextValue: number;
+  let nextCompleted: boolean;
+
+  if (habit.goalType === 'binary') {
+    nextCompleted = !wasCompleted;
+    nextValue = nextCompleted ? 1 : 0;
+  } else {
+    const curVal = existing?.value ?? 0;
+    const step = Math.max(1, habit.stepValue || 1);
+    nextValue = curVal + step;
+    nextCompleted = nextValue >= Math.max(1, habit.targetValue);
+  }
+
+  const checkIn = await upsertHabitCheckIn(habit, date, {
+    value: nextValue,
+    completed: nextCompleted,
+  });
+
+  return { checkIn, justCompleted: !wasCompleted && checkIn.completed };
+}
+
+export async function logHabitPomodoroSession(
+  habitId: string,
+  date: string,
+  minutes: number
+): Promise<{ habit: Habit; checkIn: HabitCheckIn; justCompleted: boolean } | null> {
+  const habit = await db.habits.get(habitId);
+  if (!habit) return null;
+
+  const existing = await db.habitCheckIns.get(`${habit.id}:${date}`);
+  const wasCompleted = Boolean(existing?.completed);
+  const unitLower = habit.unit.trim().toLowerCase();
+  const isMinuteUnit =
+    habit.goalType === 'quantitative' &&
+    (unitLower === 'min' || unitLower === 'minuti' || unitLower === 'm' || unitLower === 'minutes');
+
+  let nextValue: number;
+  let nextCompleted: boolean;
+  if (habit.goalType === 'binary') {
+    nextValue = 1;
+    nextCompleted = true;
+  } else if (isMinuteUnit) {
+    nextValue = (existing?.value ?? 0) + Math.max(1, minutes);
+    nextCompleted = nextValue >= Math.max(1, habit.targetValue);
+  } else {
+    nextValue = Math.max(existing?.value ?? 0, habit.targetValue);
+    nextCompleted = true;
+  }
+
+  const checkIn = await upsertHabitCheckIn(habit, date, {
+    value: nextValue,
+    completed: nextCompleted,
+    focusMinutesDelta: Math.max(1, minutes),
+  });
+
+  return { habit, checkIn, justCompleted: !wasCompleted && checkIn.completed };
 }

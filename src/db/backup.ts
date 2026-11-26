@@ -1,8 +1,11 @@
 import {
   INBOX_PROJECT_ID,
   type AppSettings,
+  type Habit,
+  type HabitCheckIn,
   type Label,
   type Project,
+  type ProjectFolder,
   type SavedFilter,
   type Section,
   type Task,
@@ -19,18 +22,25 @@ export interface BackupPayload {
   tasks: Task[];
   labels: Label[];
   filters: SavedFilter[];
+  folders?: ProjectFolder[];
+  habits?: Habit[];
+  habitCheckIns?: HabitCheckIn[];
   settings?: AppSettings;
 }
 
 export async function exportDatabaseToJson(): Promise<void> {
-  const [projects, sections, tasks, labels, filters, settings] = await Promise.all([
-    db.projects.toArray(),
-    db.sections.toArray(),
-    db.tasks.toArray(),
-    db.labels.toArray(),
-    db.filters.toArray(),
-    db.settings.get('default'),
-  ]);
+  const [projects, sections, tasks, labels, filters, folders, habits, habitCheckIns, settings] =
+    await Promise.all([
+      db.projects.toArray(),
+      db.sections.toArray(),
+      db.tasks.toArray(),
+      db.labels.toArray(),
+      db.filters.toArray(),
+      db.folders.toArray(),
+      db.habits.toArray(),
+      db.habitCheckIns.toArray(),
+      db.settings.get('default'),
+    ]);
 
   const payload: BackupPayload = {
     version: 1,
@@ -40,6 +50,9 @@ export async function exportDatabaseToJson(): Promise<void> {
     tasks,
     labels,
     filters,
+    folders,
+    habits,
+    habitCheckIns,
     settings,
   };
 
@@ -79,6 +92,11 @@ export async function importDatabaseFromJson(file: File): Promise<{
   const tasks = Array.isArray(parsed.tasks) ? (parsed.tasks as Task[]) : null;
   const labels = Array.isArray(parsed.labels) ? (parsed.labels as Label[]) : [];
   const filters = Array.isArray(parsed.filters) ? (parsed.filters as SavedFilter[]) : [];
+  const folders = Array.isArray(parsed.folders) ? (parsed.folders as ProjectFolder[]) : [];
+  const habits = Array.isArray(parsed.habits) ? (parsed.habits as Habit[]) : [];
+  const habitCheckIns = Array.isArray(parsed.habitCheckIns)
+    ? (parsed.habitCheckIns as HabitCheckIn[])
+    : [];
 
   if (!projects || !tasks) {
     throw new Error('Backup incompleto: mancano progetti o attività.');
@@ -90,10 +108,25 @@ export async function importDatabaseFromJson(file: File): Promise<{
   const normalizedTasks = tasks.map((t) => ({ ...t, isSample: false, updatedAt: now }));
   const normalizedLabels = labels.map((l) => ({ ...l, isSample: false, updatedAt: now }));
   const normalizedFilters = filters.map((f) => ({ ...f, isSample: false, updatedAt: now }));
+  const normalizedFolders = folders.map((f) => ({ ...f, isSample: false, updatedAt: now }));
+  const normalizedHabits = habits.map((h) => ({ ...h, updatedAt: now }));
+  const normalizedCheckIns = habitCheckIns.map((c) => ({ ...c, updatedAt: now }));
 
   await db.transaction(
     'rw',
-    [db.projects, db.sections, db.tasks, db.labels, db.filters, db.settings, db.syncOutbox, db.syncMeta],
+    [
+      db.projects,
+      db.sections,
+      db.tasks,
+      db.labels,
+      db.filters,
+      db.folders,
+      db.habits,
+      db.habitCheckIns,
+      db.settings,
+      db.syncOutbox,
+      db.syncMeta,
+    ],
     async () => {
       await Promise.all([
         db.projects.clear(),
@@ -101,6 +134,9 @@ export async function importDatabaseFromJson(file: File): Promise<{
         db.tasks.clear(),
         db.labels.clear(),
         db.filters.clear(),
+        db.folders.clear(),
+        db.habits.clear(),
+        db.habitCheckIns.clear(),
         db.syncOutbox.clear(),
       ]);
 
@@ -109,6 +145,9 @@ export async function importDatabaseFromJson(file: File): Promise<{
       if (normalizedTasks.length > 0) await db.tasks.bulkPut(normalizedTasks);
       if (normalizedLabels.length > 0) await db.labels.bulkPut(normalizedLabels);
       if (normalizedFilters.length > 0) await db.filters.bulkPut(normalizedFilters);
+      if (normalizedFolders.length > 0) await db.folders.bulkPut(normalizedFolders);
+      if (normalizedHabits.length > 0) await db.habits.bulkPut(normalizedHabits);
+      if (normalizedCheckIns.length > 0) await db.habitCheckIns.bulkPut(normalizedCheckIns);
 
       if (isRecord(parsed.settings)) {
         const s = parsed.settings as Partial<AppSettings>;

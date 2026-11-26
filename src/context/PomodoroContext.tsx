@@ -1,4 +1,7 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { logHabitPomodoroSession } from '../db/database';
+import type { Habit } from '../types/todo';
+import { getTodayISO } from '../utils/dateUtils';
 import { useToast } from './ToastContext';
 
 export type PomodoroPhase = 'focus' | 'shortBreak' | 'longBreak';
@@ -67,11 +70,13 @@ interface PomodoroContextValue {
   secondsLeft: number;
   isRunning: boolean;
   taskId: string | null;
+  habitId: string | null;
   completedPomodoros: number;
   durations: PomodoroDurations;
   panelOpen: boolean;
   setPanelOpen: (open: boolean) => void;
   setTaskId: (id: string | null) => void;
+  setHabitId: (id: string | null) => void;
   start: () => void;
   pause: () => void;
   reset: () => void;
@@ -80,6 +85,8 @@ interface PomodoroContextValue {
   setDurations: (durations: PomodoroDurations) => void;
   setCustomSeconds: (totalSeconds: number) => void;
   startForTask: (taskId: string) => void;
+  startForHabit: (habitId: string, minutes?: number) => void;
+  setHabitAutoLogHandler: (handler: ((habit: Habit, date: string, note: string) => void) | null) => void;
 }
 
 const PomodoroContext = createContext<PomodoroContextValue | null>(null);
@@ -90,9 +97,31 @@ export const PomodoroProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [phase, setPhaseState] = useState<PomodoroPhase>('focus');
   const [secondsLeft, setSecondsLeft] = useState(() => loadDurations().focus * 60);
   const [isRunning, setIsRunning] = useState(false);
-  const [taskId, setTaskId] = useState<string | null>(null);
+  const [taskId, setTaskIdState] = useState<string | null>(null);
+  const [habitId, setHabitIdState] = useState<string | null>(null);
   const [completedPomodoros, setCompletedPomodoros] = useState(0);
   const [panelOpen, setPanelOpen] = useState(false);
+  const sessionMinutesRef = useRef<number>(loadDurations().focus);
+  const habitAutoLogHandlerRef = useRef<((habit: Habit, date: string, note: string) => void) | null>(
+    null
+  );
+
+  const setTaskId = useCallback((id: string | null) => {
+    setTaskIdState(id);
+    if (id) setHabitIdState(null);
+  }, []);
+
+  const setHabitId = useCallback((id: string | null) => {
+    setHabitIdState(id);
+    if (id) setTaskIdState(null);
+  }, []);
+
+  const setHabitAutoLogHandler = useCallback(
+    (handler: ((habit: Habit, date: string, note: string) => void) | null) => {
+      habitAutoLogHandlerRef.current = handler;
+    },
+    []
+  );
 
   const setDurations = useCallback(
     (next: PomodoroDurations) => {
@@ -141,17 +170,36 @@ export const PomodoroProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       if (phase === 'focus') {
         const nextCount = completedPomodoros + 1;
         setCompletedPomodoros(nextCount);
+        const focusMins = Math.max(1, sessionMinutesRef.current || durations.focus);
+        const activeHabitId = habitId;
         const nextPhase: PomodoroPhase = nextCount % 4 === 0 ? 'longBreak' : 'shortBreak';
         setPhaseState(nextPhase);
         setSecondsLeft(durations[nextPhase] * 60);
+        sessionMinutesRef.current = durations.focus;
+
+        if (notify && activeHabitId) {
+          const today = getTodayISO();
+          void logHabitPomodoroSession(activeHabitId, today, focusMins).then((res) => {
+            if (!res) return;
+            showToast({
+              message: `Abitudine "${res.habit.name}" registrata (+${focusMins}m focus)!`,
+            });
+            if (res.justCompleted && res.habit.autoLog && habitAutoLogHandlerRef.current) {
+              habitAutoLogHandlerRef.current(res.habit, today, res.checkIn.note);
+            }
+          });
+        }
+
         if (notify) {
           playBeep();
-          showToast({
-            message:
-              nextPhase === 'longBreak'
-                ? 'Pomodoro completato! Pausa lunga pronta.'
-                : 'Pomodoro completato! Pausa breve pronta.',
-          });
+          if (!activeHabitId) {
+            showToast({
+              message:
+                nextPhase === 'longBreak'
+                  ? 'Pomodoro completato! Pausa lunga pronta.'
+                  : 'Pomodoro completato! Pausa breve pronta.',
+            });
+          }
           if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
             try {
               new Notification('Pomodoro completato · TaskFlow', {
@@ -169,13 +217,14 @@ export const PomodoroProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       } else {
         setPhaseState('focus');
         setSecondsLeft(durations.focus * 60);
+        sessionMinutesRef.current = durations.focus;
         if (notify) {
           playBeep();
           showToast({ message: 'Pausa terminata! Pronto per un nuovo focus.' });
         }
       }
     },
-    [completedPomodoros, durations, phase, showToast]
+    [completedPomodoros, durations, habitId, phase, showToast]
   );
 
   useEffect(() => {
@@ -213,9 +262,28 @@ export const PomodoroProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const startForTask = useCallback(
     (targetTaskId: string) => {
-      setTaskId(targetTaskId);
+      setHabitIdState(null);
+      setTaskIdState(targetTaskId);
       setPhaseState('focus');
+      sessionMinutesRef.current = durations.focus;
       setSecondsLeft(durations.focus * 60);
+      setIsRunning(true);
+      setPanelOpen(true);
+    },
+    [durations.focus]
+  );
+
+  const startForHabit = useCallback(
+    (targetHabitId: string, minutes?: number) => {
+      const mins =
+        typeof minutes === 'number' && Number.isFinite(minutes) && minutes >= 1 && minutes <= 180
+          ? Math.round(minutes)
+          : durations.focus;
+      setTaskIdState(null);
+      setHabitIdState(targetHabitId);
+      setPhaseState('focus');
+      sessionMinutesRef.current = mins;
+      setSecondsLeft(mins * 60);
       setIsRunning(true);
       setPanelOpen(true);
     },
@@ -229,11 +297,13 @@ export const PomodoroProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         secondsLeft,
         isRunning,
         taskId,
+        habitId,
         completedPomodoros,
         durations,
         panelOpen,
         setPanelOpen,
         setTaskId,
+        setHabitId,
         start,
         pause,
         reset,
@@ -242,6 +312,8 @@ export const PomodoroProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setDurations,
         setCustomSeconds,
         startForTask,
+        startForHabit,
+        setHabitAutoLogHandler,
       }}
     >
       {children}

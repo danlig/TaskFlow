@@ -1,9 +1,12 @@
 import type {
   AdminUser,
   AuthUser,
+  Habit,
+  HabitCheckIn,
   Label,
   Project,
   ProjectCollaborator,
+  ProjectFolder,
   ProjectInvite,
   ProjectPublicLink,
   PublicProjectPayload,
@@ -106,6 +109,9 @@ export type RemoteSection = Section & { updatedAt: number; deletedAt: number | n
 export type RemoteTask = Omit<Task, 'notifiedAt'> & { updatedAt: number; deletedAt: number | null };
 export type RemoteLabel = Label & { updatedAt: number; deletedAt: number | null };
 export type RemoteFilter = SavedFilter & { updatedAt: number; deletedAt: number | null };
+export type RemoteFolder = ProjectFolder & { updatedAt: number; deletedAt: number | null };
+export type RemoteHabit = Habit & { updatedAt: number; deletedAt: number | null };
+export type RemoteHabitCheckIn = HabitCheckIn & { updatedAt: number; deletedAt: number | null };
 
 export interface SyncPullResponse {
   full: boolean;
@@ -115,6 +121,9 @@ export interface SyncPullResponse {
   tasks: RemoteTask[];
   labels: RemoteLabel[];
   filters: RemoteFilter[];
+  folders?: RemoteFolder[];
+  habits?: RemoteHabit[];
+  habitCheckIns?: RemoteHabitCheckIn[];
   sharedCounts?: Record<string, number>;
   shared?: {
     projects: RemoteProject[];

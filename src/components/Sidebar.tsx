@@ -5,11 +5,17 @@ import {
   CalendarDays,
   CalendarRange,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Cloud,
   CloudOff,
   Download,
   Eye,
   Filter,
+  Flame,
+  Folder,
+  FolderOpen,
+  FolderPlus,
   Hash,
   Inbox,
   LogOut,
@@ -36,7 +42,7 @@ import { useAuthSync } from '../context/AuthSyncContext';
 import { useContextMenu, useLongPress, type ContextMenuItem } from '../context/ContextMenuContext';
 import { usePomodoro } from '../context/PomodoroContext';
 import { deleteSavedFilter, updateSavedFilter } from '../db/database';
-import type { AppSettings, Label, Project, SavedFilter, ViewSelection } from '../types/todo';
+import type { AppSettings, Label, Project, ProjectFolder, SavedFilter, ViewSelection } from '../types/todo';
 import { formatTimerMMSS } from './PomodoroWidget';
 
 const SidebarProjectRow: React.FC<{
@@ -81,15 +87,23 @@ interface SidebarProps {
   onOpenAccount: () => void;
   onOpenAdmin: () => void;
   onCreateProject: () => void;
+  onCreateProjectInFolder: (folderId: string) => void;
   onEditProject: (project: Project) => void;
   onDeleteProject: (project: Project) => void;
   onToggleFavoriteProject: (project: Project) => void;
+  onMoveProjectToFolder: (project: Project, folderId: string | null) => void;
+  onCreateFolder: () => void;
+  onEditFolder: (folder: ProjectFolder) => void;
+  onDeleteFolder: (folder: ProjectFolder) => void;
+  onToggleFolderCollapse: (folder: ProjectFolder) => void;
   onShareProject: (project: Project) => void;
   onLeaveProject: (project: Project) => void;
   onOpenJoinProject: () => void;
   projects: Project[];
+  folders: ProjectFolder[];
   labels: Label[];
   filters: SavedFilter[];
+  habitsTodayStats?: { completed: number; total: number };
   counts: {
     inbox: number;
     today: number;
@@ -116,15 +130,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenAccount,
   onOpenAdmin,
   onCreateProject,
+  onCreateProjectInFolder,
   onEditProject,
   onDeleteProject,
   onToggleFavoriteProject,
+  onMoveProjectToFolder,
+  onCreateFolder,
+  onEditFolder,
+  onDeleteFolder,
+  onToggleFolderCollapse,
   onShareProject,
   onLeaveProject,
   onOpenJoinProject,
   projects,
+  folders,
   labels,
   filters,
+  habitsTodayStats,
   counts,
   hasSampleData,
   onClearSampleData,
@@ -362,6 +384,22 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
             <button
               type="button"
+              onClick={() => selectAndClose({ type: 'habits' })}
+              className={navBtnClass(isNavActive({ type: 'habits' }))}
+            >
+              <span className="flex items-center gap-2.5">
+                <Flame className="h-[18px] w-[18px] text-[#EB8909]" />
+                <span>Abitudini</span>
+              </span>
+              {habitsTodayStats && habitsTodayStats.total > 0 && (
+                <span className="text-xs text-[#777777] dark:text-[#999999]">
+                  {habitsTodayStats.completed}/{habitsTodayStats.total}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => runActionAndCloseMobile(() => setPomodoroOpen(true))}
               className={navBtnClass(false)}
             >
@@ -512,28 +550,35 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <span className="text-xs font-semibold text-[#666666] dark:text-[#999999]">
                 I miei progetti
               </span>
-              <button
-                type="button"
-                onClick={() => runActionAndCloseMobile(onCreateProject)}
-                title="Nuovo progetto"
-                className="rounded p-1.5 text-[#666666] hover:bg-[#EAE6E0] hover:text-[#202020] md:p-1 dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
-              >
-                <Plus className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="space-y-0.5">
-              {ownedProjects.length === 0 ? (
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => runActionAndCloseMobile(onCreateFolder)}
+                  title="Nuova cartella"
+                  className="rounded p-1.5 text-[#666666] hover:bg-[#EAE6E0] hover:text-[#202020] md:p-1 dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
+                >
+                  <FolderPlus className="h-3.5 w-3.5" />
+                </button>
                 <button
                   type="button"
                   onClick={() => runActionAndCloseMobile(onCreateProject)}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-xs text-[#777777] hover:bg-[#F2EFEA] md:py-2 dark:text-[#999999] dark:hover:bg-[#303030]"
+                  title="Nuovo progetto"
+                  className="rounded p-1.5 text-[#666666] hover:bg-[#EAE6E0] hover:text-[#202020] md:p-1 dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  Crea il tuo primo progetto
+                  <Plus className="h-4 w-4" />
                 </button>
-              ) : (
-                ownedProjects.map((proj) => {
+              </div>
+            </div>
+
+            <div className="space-y-0.5">
+              {(() => {
+                const sortedFolders = [...folders].sort((a, b) => a.order - b.order);
+                const folderIdsSet = new Set(sortedFolders.map((f) => f.id));
+                const rootProjects = ownedProjects.filter(
+                  (p) => !p.folderId || !folderIdsSet.has(p.folderId)
+                );
+
+                const renderOwnedProject = (proj: Project, nested = false) => {
                   const active = isNavActive({ type: 'project', projectId: proj.id });
                   const openOwnedCtx = (x: number, y: number) => {
                     const ctxItems: ContextMenuItem[] = [];
@@ -560,7 +605,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         label: 'Modifica progetto',
                         icon: <Settings className="h-3.5 w-3.5" />,
                         onSelect: () => runActionAndCloseMobile(() => onEditProject(proj)),
-                      },
+                      }
+                    );
+                    if (sortedFolders.length > 0) {
+                      ctxItems.push({
+                        type: 'row',
+                        id: 'move-folder',
+                        label: 'Cartella',
+                        actions: [
+                          {
+                            id: 'none',
+                            label: 'Nessuna',
+                            active: !proj.folderId,
+                            onSelect: () => onMoveProjectToFolder(proj, null),
+                          },
+                          ...sortedFolders.map((f) => ({
+                            id: f.id,
+                            label: f.name,
+                            color: f.color,
+                            active: proj.folderId === f.id,
+                            onSelect: () => onMoveProjectToFolder(proj, f.id),
+                          })),
+                        ],
+                      });
+                    }
+                    ctxItems.push(
                       { type: 'divider', id: 'div-p' },
                       {
                         type: 'action',
@@ -575,7 +644,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   };
 
                   return (
-                    <div key={proj.id} className="relative">
+                    <div key={proj.id} className={`relative ${nested ? 'pl-4' : ''}`}>
                       <SidebarProjectRow
                         onClick={() => selectAndClose({ type: 'project', projectId: proj.id })}
                         onOpenContext={openOwnedCtx}
@@ -669,8 +738,111 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       )}
                     </div>
                   );
-                })
-              )}
+                };
+
+                if (ownedProjects.length === 0 && sortedFolders.length === 0) {
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => runActionAndCloseMobile(onCreateProject)}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-xs text-[#777777] hover:bg-[#F2EFEA] md:py-2 dark:text-[#999999] dark:hover:bg-[#303030]"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Crea il tuo primo progetto
+                    </button>
+                  );
+                }
+
+                return (
+                  <>
+                    {sortedFolders.map((folder) => {
+                      const folderProjects = ownedProjects.filter((p) => p.folderId === folder.id);
+                      const folderTaskCount = folderProjects.reduce(
+                        (sum, p) => sum + (counts.byProject[p.id] ?? 0),
+                        0
+                      );
+                      const openFolderCtx = (x: number, y: number) => {
+                        openContextMenu(
+                          x,
+                          y,
+                          [
+                            {
+                              type: 'action',
+                              id: 'new-proj-folder',
+                              label: 'Nuovo progetto nella cartella',
+                              icon: <Plus className="h-3.5 w-3.5 text-[#DC4C3E]" />,
+                              onSelect: () =>
+                                runActionAndCloseMobile(() => onCreateProjectInFolder(folder.id)),
+                            },
+                            {
+                              type: 'action',
+                              id: 'edit-folder',
+                              label: 'Modifica cartella',
+                              icon: <Pencil className="h-3.5 w-3.5" />,
+                              onSelect: () => runActionAndCloseMobile(() => onEditFolder(folder)),
+                            },
+                            { type: 'divider', id: 'div-fld' },
+                            {
+                              type: 'action',
+                              id: 'del-folder',
+                              label: 'Elimina cartella',
+                              icon: <Trash2 className="h-3.5 w-3.5" />,
+                              danger: true,
+                              onSelect: () => onDeleteFolder(folder),
+                            },
+                          ],
+                          folder.name
+                        );
+                      };
+
+                      return (
+                        <div key={folder.id} className="space-y-0.5">
+                          <SidebarProjectRow
+                            onClick={() => onToggleFolderCollapse(folder)}
+                            onOpenContext={openFolderCtx}
+                            className="group flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[13px] font-semibold text-[#444444] transition-colors hover:bg-[#F2EFEA] dark:text-[#CCCCCC] dark:hover:bg-[#303030]"
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
+                              {folder.collapsed ? (
+                                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#888888]" />
+                              ) : (
+                                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#888888]" />
+                              )}
+                              {folder.collapsed ? (
+                                <Folder className="h-4 w-4 shrink-0" style={{ color: folder.color }} />
+                              ) : (
+                                <FolderOpen className="h-4 w-4 shrink-0" style={{ color: folder.color }} />
+                              )}
+                              <span className="truncate">{folder.name}</span>
+                            </span>
+                            <span className="flex items-center gap-1">
+                              {folderTaskCount > 0 && (
+                                <span className="text-xs font-normal text-[#777777]">
+                                  {folderTaskCount}
+                                </span>
+                              )}
+                            </span>
+                          </SidebarProjectRow>
+
+                          {!folder.collapsed && (
+                            <div className="space-y-0.5">
+                              {folderProjects.length === 0 ? (
+                                <div className="py-1 pl-8 text-[11px] text-[#999999]">
+                                  Cartella vuota
+                                </div>
+                              ) : (
+                                folderProjects.map((p) => renderOwnedProject(p, true))
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+
+                    {rootProjects.map((proj) => renderOwnedProject(proj, false))}
+                  </>
+                );
+              })()}
             </div>
           </div>
 
