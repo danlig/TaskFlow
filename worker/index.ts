@@ -1,6 +1,7 @@
 import { handleAdminRoute } from './routes/admin.ts';
 import { handleAuthRoute } from './routes/auth.ts';
 import { handleSyncRoute } from './routes/sync.ts';
+import { ensureDatabaseSchema } from './schema.ts';
 import { jsonResponse, validateCsrf } from './security.ts';
 import type { Env } from './types.ts';
 
@@ -14,6 +15,8 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
   }
 
   try {
+    await ensureDatabaseSchema(env.DB);
+
     const authRes = await handleAuthRoute(request, env, pathname);
     if (authRes) return authRes;
 

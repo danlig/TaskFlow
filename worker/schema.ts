@@ -1,0 +1,146 @@
+import type { D1Database } from '@cloudflare/workers-types';
+
+const SCHEMA_STATEMENTS: readonly string[] = [
+  `CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    username_normalized TEXT NOT NULL UNIQUE,
+    password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('admin', 'user')),
+    status TEXT NOT NULL CHECK (status IN ('active', 'pending', 'suspended')),
+    must_change_password INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    approved_at INTEGER,
+    approved_by TEXT,
+    last_login_at INTEGER
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_users_status_created ON users(status, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    last_seen_at INTEGER NOT NULL,
+    user_agent TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at)`,
+  `CREATE TABLE IF NOT EXISTS auth_rate_limits (
+    key TEXT PRIMARY KEY,
+    count INTEGER NOT NULL,
+    window_start INTEGER NOT NULL,
+    blocked_until INTEGER NOT NULL DEFAULT 0
+  )`,
+  `CREATE TABLE IF NOT EXISTS user_sync_state (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    current_seq INTEGER NOT NULL DEFAULT 0
+  )`,
+  `CREATE TABLE IF NOT EXISTS user_projects (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL,
+    is_favorite INTEGER NOT NULL DEFAULT 0,
+    is_inbox INTEGER NOT NULL DEFAULT 0,
+    view_mode TEXT NOT NULL CHECK (view_mode IN ('list', 'board')),
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    sync_seq INTEGER NOT NULL,
+    deleted_at INTEGER,
+    PRIMARY KEY (user_id, id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_user_projects_sync ON user_projects(user_id, sync_seq)`,
+  `CREATE TABLE IF NOT EXISTS user_sections (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    collapsed INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    sync_seq INTEGER NOT NULL,
+    deleted_at INTEGER,
+    PRIMARY KEY (user_id, id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_user_sections_sync ON user_sections(user_id, sync_seq)`,
+  `CREATE TABLE IF NOT EXISTS user_tasks (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    project_id TEXT NOT NULL,
+    section_id TEXT,
+    parent_id TEXT,
+    priority INTEGER NOT NULL DEFAULT 4 CHECK (priority IN (1, 2, 3, 4)),
+    due_date TEXT,
+    due_time TEXT,
+    recurrence_json TEXT,
+    label_ids_json TEXT NOT NULL DEFAULT '[]',
+    is_completed INTEGER NOT NULL DEFAULT 0,
+    completed_at INTEGER,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    sync_seq INTEGER NOT NULL,
+    deleted_at INTEGER,
+    PRIMARY KEY (user_id, id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_user_tasks_sync ON user_tasks(user_id, sync_seq)`,
+  `CREATE TABLE IF NOT EXISTS user_labels (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    color TEXT NOT NULL,
+    is_favorite INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    sync_seq INTEGER NOT NULL,
+    deleted_at INTEGER,
+    PRIMARY KEY (user_id, id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_user_labels_sync ON user_labels(user_id, sync_seq)`,
+  `CREATE TABLE IF NOT EXISTS user_filters (
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    query TEXT NOT NULL,
+    color TEXT NOT NULL,
+    is_favorite INTEGER NOT NULL DEFAULT 0,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    sync_seq INTEGER NOT NULL,
+    deleted_at INTEGER,
+    PRIMARY KEY (user_id, id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_user_filters_sync ON user_filters(user_id, sync_seq)`,
+];
+
+const initializedDbs = new WeakSet<D1Database>();
+const pendingInits = new WeakMap<D1Database, Promise<void>>();
+
+/**
+ * Ensures all required D1 tables and indexes exist before serving API requests.
+ * Runs at most once per D1Database instance in the Worker isolate.
+ */
+export async function ensureDatabaseSchema(db: D1Database): Promise<void> {
+  if (initializedDbs.has(db)) {
+    return;
+  }
+
+  let promise = pendingInits.get(db);
+  if (!promise) {
+    promise = (async () => {
+      await db.batch(SCHEMA_STATEMENTS.map((sql) => db.prepare(sql)));
+      initializedDbs.add(db);
+    })().finally(() => {
+      pendingInits.delete(db);
+    });
+    pendingInits.set(db, promise);
+  }
+
+  await promise;
+}

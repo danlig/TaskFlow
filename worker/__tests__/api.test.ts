@@ -82,10 +82,12 @@ class SqliteD1Statement {
   }
 }
 
-function createTestEnv(): { env: Env; sqlite: DatabaseSync } {
+function createTestEnv(applyMigration = true): { env: Env; sqlite: DatabaseSync } {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON;');
-  sqlite.exec(MIGRATION_SQL);
+  if (applyMigration) {
+    sqlite.exec(MIGRATION_SQL);
+  }
 
   const db = {
     prepare(sql: string) {
@@ -171,6 +173,23 @@ describe('TaskFlow Worker API', () => {
 
   beforeEach(() => {
     ({ env } = createTestEnv());
+  });
+
+  it('auto-initializes schema on an empty D1 database', async () => {
+    const { env: emptyEnv } = createTestEnv(false);
+    const statusRes = await apiReq(emptyEnv, '/api/auth/status');
+    expect(statusRes.status).toBe(200);
+    expect(await statusRes.json()).toEqual({
+      authenticated: false,
+      user: null,
+      hasUsers: false,
+    });
+
+    const regRes = await apiReq(emptyEnv, '/api/auth/register', {
+      method: 'POST',
+      body: { username: 'firstadmin', password: 'StrongPassword123!' },
+    });
+    expect(regRes.status).toBe(201);
   });
 
   it('registers first user as active admin and subsequent users as pending', async () => {
