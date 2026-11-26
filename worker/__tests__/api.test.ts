@@ -967,13 +967,27 @@ describe('TaskFlow Worker API', () => {
       body: {
         items: [
           {
+            entityType: 'project',
+            id: 'proj-wf',
+            updatedAt: now,
+            data: {
+              name: 'Workflow Proj',
+              color: '#DC4C3E',
+              isFavorite: false,
+              isInbox: false,
+              viewMode: 'workflow',
+              order: 1,
+              createdAt: now,
+            },
+          },
+          {
             entityType: 'task',
             id: 't-kanban',
             updatedAt: now,
             data: {
               title: 'Kanban + Timeblock task',
               description: '',
-              projectId: 'inbox',
+              projectId: 'proj-wf',
               sectionId: null,
               parentId: null,
               priority: 2,
@@ -995,8 +1009,10 @@ describe('TaskFlow Worker API', () => {
     expect(pushRes.status).toBe(200);
 
     const pullRes = (await (await apiReq(oldEnv, '/api/sync?since=0', { cookie })).json()) as {
+      projects: Array<{ id: string; viewMode: string }>;
       tasks: Array<{ id: string; kanbanStatus: string; estimatedMinutes: number }>;
     };
+    expect(pullRes.projects.find((p) => p.id === 'proj-wf')?.viewMode).toBe('workflow');
     expect(pullRes.tasks).toHaveLength(1);
     expect(pullRes.tasks[0].kanbanStatus).toBe('in_progress');
     expect(pullRes.tasks[0].estimatedMinutes).toBe(45);

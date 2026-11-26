@@ -1,21 +1,25 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
   Coffee,
   Flame,
   Pause,
+  Pencil,
   Play,
   RotateCcw,
+  Search,
   SkipForward,
   Timer,
   X,
 } from 'lucide-react';
 import { usePomodoro, type PomodoroPhase } from '../context/PomodoroContext';
-import type { Task } from '../types/todo';
+import { PRIORITY_CONFIG, type Priority, type Project, type Task } from '../types/todo';
 import { BottomSheet } from './BottomSheet';
 
 interface PomodoroWidgetProps {
   tasks: Task[];
+  projects: Project[];
   onToggleComplete: (task: Task) => void;
 }
 
@@ -25,7 +29,30 @@ export function formatTimerMMSS(totalSeconds: number): string {
   return `${mm}:${ss}`;
 }
 
-export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({ tasks, onToggleComplete }) => {
+function parseCustomTimeInput(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.includes(':')) {
+    const parts = trimmed.split(':');
+    if (parts.length !== 2) return null;
+    const mins = Number(parts[0]);
+    const secs = Number(parts[1]);
+    if (!Number.isInteger(mins) || !Number.isInteger(secs) || mins < 0 || secs < 0 || secs >= 60) {
+      return null;
+    }
+    const total = mins * 60 + secs;
+    return total >= 10 ? total : null;
+  }
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return Math.round(num * 60);
+}
+
+export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
+  tasks,
+  projects,
+  onToggleComplete,
+}) => {
   const {
     phase,
     secondsLeft,
@@ -42,9 +69,34 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({ tasks, onToggleC
     skipPhase,
     setPhase,
     setDurations,
+    setCustomSeconds,
   } = usePomodoro();
 
-  const activeTasks = tasks.filter((t) => !t.isCompleted && t.parentId === null);
+  const [editingTime, setEditingTime] = useState(false);
+  const [timeInput, setTimeInput] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [filterProjectId, setFilterProjectId] = useState<string>('all');
+  const [filterPriority, setFilterPriority] = useState<Priority | 0>(0);
+
+  const projectsById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
+
+  const activeTasks = useMemo(
+    () => tasks.filter((t) => !t.isCompleted && t.parentId === null),
+    [tasks]
+  );
+
+  const filteredTasks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return activeTasks.filter((t) => {
+      if (filterProjectId !== 'all' && t.projectId !== filterProjectId) return false;
+      if (filterPriority !== 0 && t.priority !== filterPriority) return false;
+      if (q && !t.title.toLowerCase().includes(q) && !t.description.toLowerCase().includes(q)) {
+        return false;
+      }
+      return true;
+    });
+  }, [activeTasks, filterPriority, filterProjectId, searchQuery]);
+
   const linkedTask = taskId ? tasks.find((t) => t.id === taskId) ?? null : null;
   const totalPhaseSeconds = durations[phase] * 60;
   const progressPct =
@@ -55,9 +107,24 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({ tasks, onToggleC
   const isDefaultIdle =
     !isRunning && phase === 'focus' && secondsLeft === durations.focus * 60 && !taskId;
 
+  const openTimeEditor = () => {
+    setTimeInput(formatTimerMMSS(secondsLeft));
+    setEditingTime(true);
+  };
+
+  const commitTimeEdit = () => {
+    const parsed = parseCustomTimeInput(timeInput);
+    if (parsed !== null) {
+      setCustomSeconds(parsed);
+    }
+    setEditingTime(false);
+  };
+
+  const presetMinutes =
+    phase === 'focus' ? [15, 25, 45, 60] : phase === 'shortBreak' ? [3, 5, 10] : [10, 15, 20, 30];
+
   return (
     <>
-      {/* Floating compact pill when panel is closed and timer is running/paused mid-session */}
       {!panelOpen && !isDefaultIdle && (
         <div className="fixed right-4 bottom-[calc(140px+env(safe-area-inset-bottom))] z-30 flex items-center gap-2 rounded-full border border-[#E5E5E5] bg-white/95 py-1.5 pr-2 pl-3 shadow-lg backdrop-blur-md md:bottom-5 dark:border-[#3A3A3A] dark:bg-[#262626]/95">
           <button
@@ -70,7 +137,11 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({ tasks, onToggleC
                 phase === 'focus' ? 'bg-[#DC4C3E]' : 'bg-[#058527]'
               }`}
             >
-              {phase === 'focus' ? <Flame className="h-3.5 w-3.5" /> : <Coffee className="h-3.5 w-3.5" />}
+              {phase === 'focus' ? (
+                <Flame className="h-3.5 w-3.5" />
+              ) : (
+                <Coffee className="h-3.5 w-3.5" />
+              )}
             </span>
             <div>
               <div className="font-mono text-xs font-bold tabular-nums">
@@ -101,7 +172,7 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({ tasks, onToggleC
         maxWidthClass="md:max-w-md"
         panelClassName="p-5 pt-0 md:pt-5"
       >
-        <div className="overflow-y-auto pt-1 md:pt-0">
+        <div className="max-h-[82dvh] overflow-y-auto pt-1 md:pt-0">
           <div className="mb-4 flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Timer className="h-5 w-5 text-[#DC4C3E]" />
@@ -135,7 +206,10 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({ tasks, onToggleC
               <button
                 key={item.id}
                 type="button"
-                onClick={() => setPhase(item.id)}
+                onClick={() => {
+                  setEditingTime(false);
+                  setPhase(item.id);
+                }}
                 className={`rounded-lg py-1.5 font-semibold transition-colors ${
                   phase === item.id
                     ? 'bg-white text-[#202020] shadow-xs dark:bg-[#1E1E1E] dark:text-[#EDEDED]'
@@ -147,11 +221,49 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({ tasks, onToggleC
             ))}
           </div>
 
-          {/* Countdown display + progress bar */}
-          <div className="my-5 rounded-2xl border border-[#EEEEEE] bg-[#FCFAF8] p-5 text-center dark:border-[#333333] dark:bg-[#1E1E1E]">
-            <div className="font-mono text-5xl font-bold tracking-tight tabular-nums">
-              {formatTimerMMSS(secondsLeft)}
-            </div>
+          {/* Countdown display (click to customize!) */}
+          <div className="my-4 rounded-2xl border border-[#EEEEEE] bg-[#FCFAF8] p-5 text-center dark:border-[#333333] dark:bg-[#1E1E1E]">
+            {editingTime ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  commitTimeEdit();
+                }}
+                className="flex flex-col items-center gap-2"
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  value={timeInput}
+                  onChange={(e) => setTimeInput(e.target.value)}
+                  onBlur={commitTimeEdit}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.stopPropagation();
+                      setEditingTime(false);
+                    }
+                  }}
+                  placeholder="MM:SS o minuti"
+                  className="w-40 rounded-xl border border-[#DC4C3E] bg-white px-3 py-1.5 text-center font-mono text-3xl font-bold outline-none dark:bg-[#262626]"
+                />
+                <span className="text-[11px] text-[#777777]">
+                  Inserisci MM:SS (es. 12:30) o minuti (es. 35) · Invio per salvare
+                </span>
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={openTimeEditor}
+                title="Clicca per modificare la durata"
+                className="group inline-flex items-center justify-center gap-2 rounded-xl px-3 py-1 transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+              >
+                <span className="font-mono text-5xl font-bold tracking-tight tabular-nums">
+                  {formatTimerMMSS(secondsLeft)}
+                </span>
+                <Pencil className="h-4 w-4 text-[#999999] opacity-60 group-hover:text-[#DC4C3E] group-hover:opacity-100" />
+              </button>
+            )}
+
             <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#EAEAEA] dark:bg-[#333333]">
               <div
                 className={`h-full transition-all duration-300 ${
@@ -193,62 +305,147 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({ tasks, onToggleC
                 <SkipForward className="h-4 w-4" />
               </button>
             </div>
-          </div>
 
-          {/* Task association */}
-          <div className="space-y-2 rounded-xl border border-[#EEEEEE] p-3.5 dark:border-[#333333]">
-            <label className="block text-xs font-semibold text-[#555555] dark:text-[#AAAAAA]">
-              Attività associata
-            </label>
-            <div className="flex items-center gap-2">
-              <select
-                value={taskId ?? ''}
-                onChange={(e) => setTaskId(e.target.value || null)}
-                className="min-w-0 flex-1 rounded-xl border border-[#E0E0E0] bg-white px-2.5 py-2 text-xs outline-none dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
-              >
-                <option value="">Nessuna attività specifica</option>
-                {activeTasks.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.title}
-                  </option>
-                ))}
-              </select>
-
-              {linkedTask && !linkedTask.isCompleted && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onToggleComplete(linkedTask);
-                    setTaskId(null);
-                  }}
-                  title="Completa attività associata"
-                  className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#058527]/15 px-2.5 py-2 text-xs font-semibold text-[#058527] hover:bg-[#058527]/25 dark:text-[#4BB543]"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Fatto
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Preset focus durations */}
-          <div className="mt-3 flex items-center justify-between text-xs text-[#666666] dark:text-[#AAAAAA]">
-            <span>Durata Focus:</span>
-            <div className="flex gap-1.5">
-              {[15, 25, 45, 60].map((mins) => (
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5 text-xs">
+              {presetMinutes.map((mins) => (
                 <button
                   key={mins}
                   type="button"
-                  onClick={() => setDurations({ ...durations, focus: mins })}
-                  className={`rounded-lg border px-2 py-1 text-[11px] font-semibold ${
-                    durations.focus === mins
+                  onClick={() => setDurations({ ...durations, [phase]: mins })}
+                  className={`rounded-lg border px-2 py-0.5 text-[11px] font-semibold ${
+                    durations[phase] === mins
                       ? 'border-[#DC4C3E] bg-[#DC4C3E]/10 text-[#DC4C3E]'
-                      : 'border-[#E0E0E0] dark:border-[#3A3A3A]'
+                      : 'border-[#E0E0E0] text-[#666666] dark:border-[#3A3A3A] dark:text-[#AAAAAA]'
                   }`}
                 >
                   {mins}m
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() => setDurations({ focus: 25, shortBreak: 5, longBreak: 15 })}
+                className="rounded-lg px-2 py-0.5 text-[11px] font-medium text-[#888888] hover:text-[#202020] dark:hover:text-white"
+              >
+                Default
+              </button>
+            </div>
+          </div>
+
+          {/* Searchable & filterable task selector */}
+          <div className="space-y-2.5 rounded-xl border border-[#EEEEEE] p-3.5 dark:border-[#333333]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[#555555] dark:text-[#AAAAAA]">
+                Attività associata
+              </span>
+              {linkedTask && (
+                <div className="flex items-center gap-1.5">
+                  {!linkedTask.isCompleted && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onToggleComplete(linkedTask);
+                        setTaskId(null);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#058527]/15 px-2 py-1 text-[11px] font-semibold text-[#058527] hover:bg-[#058527]/25 dark:text-[#4BB543]"
+                    >
+                      <CheckCircle2 className="h-3 w-3" />
+                      Completa
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setTaskId(null)}
+                    className="rounded-lg px-2 py-1 text-[11px] font-medium text-[#777777] hover:bg-[#F2F2F2] dark:hover:bg-[#333333]"
+                  >
+                    Scollega
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {linkedTask && (
+              <div className="rounded-lg border border-[#DC4C3E]/30 bg-[#DC4C3E]/5 px-2.5 py-2 text-xs font-semibold text-[#202020] dark:text-[#EDEDED]">
+                {linkedTask.title}
+              </div>
+            )}
+
+            <div className="flex flex-wrap gap-1.5">
+              <div className="relative min-w-[140px] flex-1">
+                <Search className="pointer-events-none absolute top-2.5 left-2.5 h-3.5 w-3.5 text-[#888888]" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cerca attività..."
+                  className="w-full rounded-lg border border-[#E0E0E0] bg-white py-1.5 pr-2 pl-8 text-xs outline-none focus:border-[#DC4C3E] dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+                />
+              </div>
+
+              <select
+                value={filterProjectId}
+                onChange={(e) => setFilterProjectId(e.target.value)}
+                className="rounded-lg border border-[#E0E0E0] bg-white px-2 py-1.5 text-xs outline-none dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+              >
+                <option value="all">Tutti i progetti</option>
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={filterPriority}
+                onChange={(e) => setFilterPriority(Number(e.target.value) as Priority | 0)}
+                className="rounded-lg border border-[#E0E0E0] bg-white px-2 py-1.5 text-xs outline-none dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+              >
+                <option value={0}>Tutte</option>
+                <option value={1}>P1</option>
+                <option value={2}>P2</option>
+                <option value={3}>P3</option>
+                <option value={4}>P4</option>
+              </select>
+            </div>
+
+            <div className="max-h-36 space-y-1 overflow-y-auto">
+              {filteredTasks.length === 0 ? (
+                <div className="py-2 text-center text-[11px] text-[#888888]">
+                  Nessuna attività trovata.
+                </div>
+              ) : (
+                filteredTasks.map((t) => {
+                  const proj = projectsById.get(t.projectId);
+                  const selected = t.id === taskId;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setTaskId(selected ? null : t.id)}
+                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                        selected
+                          ? 'bg-[#DC4C3E]/10 font-semibold text-[#DC4C3E]'
+                          : 'hover:bg-[#F5F4F1] dark:hover:bg-[#303030]'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: PRIORITY_CONFIG[t.priority].color }}
+                        />
+                        <span className="truncate">{t.title}</span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        {proj && (
+                          <span className="max-w-[80px] truncate text-[10px] text-[#888888]">
+                            {proj.name}
+                          </span>
+                        )}
+                        {selected && <Check className="h-3.5 w-3.5" />}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>

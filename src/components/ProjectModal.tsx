@@ -6,7 +6,7 @@ import { BottomSheet } from './BottomSheet';
 interface ProjectModalProps {
   isOpen: boolean;
   editingProject: Project | null;
-  onSave: (data: { name: string; color: string; isFavorite: boolean; viewMode: 'list' | 'board' }) => Promise<void>;
+  onSave: (data: { name: string; color: string; isFavorite: boolean; viewMode: 'list' | 'board' | 'workflow' }) => Promise<void>;
   onClose: () => void;
 }
 
@@ -19,7 +19,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   const [name, setName] = useState('');
   const [color, setColor] = useState(TODOIST_COLORS[0].hex);
   const [isFavorite, setIsFavorite] = useState(false);
-  const [viewMode, setViewMode] = useState<'list' | 'board'>('list');
+  const [viewMode, setViewMode] = useState<'list' | 'board' | 'workflow'>('list');
 
   useEffect(() => {
     if (isOpen) {
@@ -99,7 +99,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
             <label className="mb-1.5 block text-xs font-semibold text-[#555555] dark:text-[#BBBBBB]">
               Vista predefinita
             </label>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => setViewMode('list')}
@@ -113,6 +113,17 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => setViewMode('workflow')}
+                className={`rounded-lg border px-3 py-2.5 text-xs font-medium sm:py-2 ${
+                  viewMode === 'workflow'
+                    ? 'border-[#DC4C3E] bg-[#DC4C3E]/10 text-[#DC4C3E]'
+                    : 'border-[#E0E0E0] dark:border-[#3A3A3A]'
+                }`}
+              >
+                Workflow
+              </button>
+              <button
+                type="button"
                 onClick={() => setViewMode('board')}
                 className={`rounded-lg border px-3 py-2.5 text-xs font-medium sm:py-2 ${
                   viewMode === 'board'
@@ -120,7 +131,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                     : 'border-[#E0E0E0] dark:border-[#3A3A3A]'
                 }`}
               >
-                Bacheca (Kanban)
+                Bacheca
               </button>
             </div>
           </div>

@@ -78,6 +78,7 @@ interface PomodoroContextValue {
   skipPhase: () => void;
   setPhase: (phase: PomodoroPhase) => void;
   setDurations: (durations: PomodoroDurations) => void;
+  setCustomSeconds: (totalSeconds: number) => void;
   startForTask: (taskId: string) => void;
 }
 
@@ -106,6 +107,23 @@ export const PomodoroProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
     },
     [isRunning, phase]
+  );
+
+  const setCustomSeconds = useCallback(
+    (totalSeconds: number) => {
+      const clamped = Math.max(10, Math.min(180 * 60, Math.round(totalSeconds)));
+      setIsRunning(false);
+      setSecondsLeft(clamped);
+      const mins = Math.max(1, Math.round(clamped / 60));
+      const next = { ...durations, [phase]: mins };
+      setDurationsState(next);
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+    },
+    [durations, phase]
   );
 
   const setPhase = useCallback(
@@ -222,6 +240,7 @@ export const PomodoroProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         skipPhase,
         setPhase,
         setDurations,
+        setCustomSeconds,
         startForTask,
       }}
     >

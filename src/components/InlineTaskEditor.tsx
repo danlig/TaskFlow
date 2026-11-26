@@ -90,6 +90,13 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
     initialTask ? initialTask.recurrence : undefined
   );
   const [manualLabelIds, setManualLabelIds] = useState<string[]>(initialTask?.labelIds ?? []);
+  const [touched, setTouched] = useState<{
+    project?: boolean;
+    priority?: boolean;
+    dueDate?: boolean;
+    dueTime?: boolean;
+    recurrence?: boolean;
+  }>({});
 
   const [openMenu, setOpenMenu] = useState<'date' | 'priority' | 'project' | 'labels' | null>(null);
   const [saving, setSaving] = useState(false);
@@ -103,7 +110,20 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
   }, [autoFocus]);
 
   const parsed = useMemo(() => {
-    if (!enableNlp || initialTask) {
+    if (!enableNlp) {
+      return {
+        cleanTitle: rawTitle.trim(),
+        dueDate: null,
+        dueTime: null,
+        recurrence: null,
+        priority: null,
+        projectId: null,
+        labelIds: [],
+        tokens: [],
+      };
+    }
+    // When editing an existing task, only parse NLP if the user actually changed the title text
+    if (initialTask && rawTitle.trim() === initialTask.title.trim()) {
       return {
         cleanTitle: rawTitle.trim(),
         dueDate: null,
@@ -118,13 +138,21 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
     return parseTaskInput(rawTitle, projects, labels);
   }, [enableNlp, initialTask, rawTitle, projects, labels]);
 
-  const effectiveProjectId = manualProjectId ?? parsed.projectId ?? defaultProjectId;
-  const effectivePriority: Priority = manualPriority ?? parsed.priority ?? 4;
-  const effectiveDueDate =
-    manualDueDate !== undefined ? manualDueDate : parsed.dueDate ?? defaultDueDate;
-  const effectiveDueTime = manualDueTime !== undefined ? manualDueTime : parsed.dueTime;
-  const effectiveRecurrence =
-    manualRecurrence !== undefined ? manualRecurrence : parsed.recurrence;
+  const effectiveProjectId = touched.project
+    ? (manualProjectId ?? defaultProjectId)
+    : (parsed.projectId ?? manualProjectId ?? defaultProjectId);
+  const effectivePriority: Priority = touched.priority
+    ? (manualPriority ?? 4)
+    : (parsed.priority ?? manualPriority ?? 4);
+  const effectiveDueDate = touched.dueDate
+    ? (manualDueDate ?? null)
+    : (parsed.dueDate ?? (manualDueDate !== undefined ? manualDueDate : defaultDueDate));
+  const effectiveDueTime = touched.dueTime
+    ? (manualDueTime ?? null)
+    : (parsed.dueTime ?? (manualDueTime !== undefined ? manualDueTime : null));
+  const effectiveRecurrence = touched.recurrence
+    ? (manualRecurrence ?? null)
+    : (parsed.recurrence ?? (manualRecurrence !== undefined ? manualRecurrence : null));
   const effectiveLabelIds = useMemo(() => {
     const set = new Set([...manualLabelIds, ...parsed.labelIds]);
     return [...set];
@@ -150,7 +178,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const finalTitle = (enableNlp && !initialTask ? parsed.cleanTitle : rawTitle.trim()) || rawTitle.trim();
+    const finalTitle = (enableNlp ? parsed.cleanTitle : rawTitle.trim()) || rawTitle.trim();
     if (!finalTitle || saving) return;
 
     setSaving(true);
@@ -203,7 +231,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
       />
 
       {/* Anteprima NLP live */}
-      {enableNlp && !initialTask && parsed.tokens.length > 0 && (
+      {enableNlp && parsed.tokens.length > 0 && (
         <div className="mb-2 flex flex-wrap items-center gap-1.5 rounded-md bg-[#FCFAF8] px-2 py-1.5 text-[11px] text-[#666666] dark:bg-[#1E1E1E] dark:text-[#AAAAAA]">
           <Sparkles className="h-3 w-3 text-[#DC4C3E]" />
           <span>Riconosciuto:</span>
@@ -246,6 +274,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
                 setManualDueDate(null);
                 setManualDueTime(null);
                 setManualRecurrence(null);
+                setTouched((t) => ({ ...t, dueDate: true, dueTime: true, recurrence: true }));
               }}
               className="ml-0.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10"
             >
@@ -297,21 +326,30 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
             <div className="mb-2 grid grid-cols-2 gap-1.5 text-xs">
               <button
                 type="button"
-                onClick={() => setManualDueDate(todayISO)}
+                onClick={() => {
+                  setManualDueDate(todayISO);
+                  setTouched((t) => ({ ...t, dueDate: true }));
+                }}
                 className="rounded-md bg-[#F5F5F5] px-2.5 py-2.5 text-left font-medium hover:bg-[#EAEAEA] sm:py-1.5 dark:bg-[#333333] dark:hover:bg-[#3D3D3D]"
               >
                 Oggi
               </button>
               <button
                 type="button"
-                onClick={() => setManualDueDate(addDaysISO(todayISO, 1))}
+                onClick={() => {
+                  setManualDueDate(addDaysISO(todayISO, 1));
+                  setTouched((t) => ({ ...t, dueDate: true }));
+                }}
                 className="rounded-md bg-[#F5F5F5] px-2.5 py-2.5 text-left font-medium hover:bg-[#EAEAEA] sm:py-1.5 dark:bg-[#333333] dark:hover:bg-[#3D3D3D]"
               >
                 Domani
               </button>
               <button
                 type="button"
-                onClick={() => setManualDueDate(addDaysISO(todayISO, 7))}
+                onClick={() => {
+                  setManualDueDate(addDaysISO(todayISO, 7));
+                  setTouched((t) => ({ ...t, dueDate: true }));
+                }}
                 className="rounded-md bg-[#F5F5F5] px-2.5 py-2.5 text-left font-medium hover:bg-[#EAEAEA] sm:py-1.5 dark:bg-[#333333] dark:hover:bg-[#3D3D3D]"
               >
                 Tra 7 giorni
@@ -322,6 +360,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
                   setManualDueDate(null);
                   setManualDueTime(null);
                   setManualRecurrence(null);
+                  setTouched((t) => ({ ...t, dueDate: true, dueTime: true, recurrence: true }));
                 }}
                 className="rounded-md bg-[#F5F5F5] px-2.5 py-2.5 text-left text-[#666666] hover:bg-[#EAEAEA] sm:py-1.5 dark:bg-[#333333] dark:text-[#AAAAAA] dark:hover:bg-[#3D3D3D]"
               >
@@ -335,7 +374,10 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
                 <input
                   type="date"
                   value={effectiveDueDate ?? ''}
-                  onChange={(e) => setManualDueDate(e.target.value || null)}
+                  onChange={(e) => {
+                    setManualDueDate(e.target.value || null);
+                    setTouched((t) => ({ ...t, dueDate: true }));
+                  }}
                   className="rounded border border-[#DDDDDD] bg-transparent px-2 py-1.5 text-base outline-none sm:py-1 sm:text-xs dark:border-[#444444]"
                 />
               </label>
@@ -349,7 +391,11 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
                   onChange={(e) => {
                     const val = e.target.value || null;
                     setManualDueTime(val);
-                    if (val && !effectiveDueDate) setManualDueDate(todayISO);
+                    setTouched((t) => ({ ...t, dueTime: true }));
+                    if (val && !effectiveDueDate) {
+                      setManualDueDate(todayISO);
+                      setTouched((t) => ({ ...t, dueDate: true, dueTime: true }));
+                    }
                   }}
                   className="rounded border border-[#DDDDDD] bg-transparent px-2 py-1.5 text-base outline-none sm:py-1 sm:text-xs dark:border-[#444444]"
                 />
@@ -364,9 +410,14 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
                     const v = e.target.value as RecurrenceType | '';
                     if (!v) {
                       setManualRecurrence(null);
+                      setTouched((t) => ({ ...t, recurrence: true }));
                     } else {
                       setManualRecurrence({ type: v, interval: 1 });
-                      if (!effectiveDueDate) setManualDueDate(todayISO);
+                      setTouched((t) => ({ ...t, recurrence: true }));
+                      if (!effectiveDueDate) {
+                        setManualDueDate(todayISO);
+                        setTouched((t) => ({ ...t, dueDate: true, recurrence: true }));
+                      }
                     }
                   }}
                   className="rounded border border-[#DDDDDD] bg-white px-2 py-1.5 text-base outline-none sm:py-1 sm:text-xs dark:border-[#444444] dark:bg-[#2A2A2A]"
@@ -400,6 +451,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
                 type="button"
                 onClick={() => {
                   setManualPriority(p);
+                  setTouched((t) => ({ ...t, priority: true }));
                   setOpenMenu(null);
                 }}
                 className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2.5 text-xs hover:bg-[#F5F5F5] sm:py-1.5 dark:hover:bg-[#333333] ${
@@ -461,7 +513,10 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
             />
             <select
               value={effectiveProjectId}
-              onChange={(e) => setManualProjectId(e.target.value)}
+              onChange={(e) => {
+                setManualProjectId(e.target.value);
+                setTouched((t) => ({ ...t, project: true }));
+              }}
               className="bg-transparent text-base font-medium outline-none sm:text-xs dark:bg-[#252525]"
               aria-label="Seleziona progetto"
             >

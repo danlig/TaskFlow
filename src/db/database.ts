@@ -515,7 +515,7 @@ export async function createProject(input: {
   name: string;
   color: string;
   isFavorite?: boolean;
-  viewMode?: 'list' | 'board';
+  viewMode?: 'list' | 'board' | 'workflow';
 }): Promise<Project> {
   const now = Date.now();
   const all = await db.projects.toArray();

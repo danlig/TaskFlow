@@ -16,6 +16,7 @@ import {
   Moon,
   MoreHorizontal,
   PanelLeftClose,
+  Pencil,
   Plus,
   PlusCircle,
   RefreshCw,
@@ -34,6 +35,7 @@ import {
 import { useAuthSync } from '../context/AuthSyncContext';
 import { useContextMenu, useLongPress, type ContextMenuItem } from '../context/ContextMenuContext';
 import { usePomodoro } from '../context/PomodoroContext';
+import { deleteSavedFilter, updateSavedFilter } from '../db/database';
 import type { AppSettings, Label, Project, SavedFilter, ViewSelection } from '../types/todo';
 import { formatTimerMMSS } from './PomodoroWidget';
 
@@ -439,17 +441,53 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </button>
                 ))}
                 {favoriteFilters.map((flt) => (
-                  <button
+                  <SidebarProjectRow
                     key={`fav-f-${flt.id}`}
-                    type="button"
                     onClick={() => selectAndClose({ type: 'filter', filterId: flt.id })}
+                    onOpenContext={(x, y) => {
+                      openContextMenu(
+                        x,
+                        y,
+                        [
+                          {
+                            type: 'action',
+                            id: 'rename-flt',
+                            label: 'Rinomina filtro',
+                            icon: <Pencil className="h-3.5 w-3.5" />,
+                            onSelect: () => {
+                              const next = window.prompt('Nuovo nome del filtro:', flt.name);
+                              if (next && next.trim() && next.trim() !== flt.name) {
+                                void updateSavedFilter(flt.id, { name: next.trim() });
+                              }
+                            },
+                          },
+                          {
+                            type: 'action',
+                            id: 'unfav-flt',
+                            label: 'Rimuovi dai preferiti',
+                            icon: <Star className="h-3.5 w-3.5 text-[#EB8909]" />,
+                            onSelect: () => void updateSavedFilter(flt.id, { isFavorite: false }),
+                          },
+                          { type: 'divider', id: 'div-flt-fav' },
+                          {
+                            type: 'action',
+                            id: 'del-flt',
+                            label: 'Elimina filtro',
+                            icon: <Trash2 className="h-3.5 w-3.5" />,
+                            danger: true,
+                            onSelect: () => void deleteSavedFilter(flt.id),
+                          },
+                        ],
+                        flt.name
+                      );
+                    }}
                     className={navBtnClass(isNavActive({ type: 'filter', filterId: flt.id }))}
                   >
                     <span className="flex min-w-0 items-center gap-2.5">
                       <Filter className="h-4 w-4 shrink-0" style={{ color: flt.color }} />
                       <span className="truncate">{flt.name}</span>
                     </span>
-                  </button>
+                  </SidebarProjectRow>
                 ))}
                 {favoriteLabels.map((lbl) => (
                   <button

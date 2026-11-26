@@ -18,7 +18,7 @@ export interface Project {
   color: string;
   isFavorite: boolean;
   isInbox: boolean;
-  viewMode: 'list' | 'board';
+  viewMode: 'list' | 'board' | 'workflow';
   order: number;
   createdAt: number;
   updatedAt?: number;

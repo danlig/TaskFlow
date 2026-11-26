@@ -45,6 +45,7 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     is_favorite INTEGER NOT NULL DEFAULT 0,
     is_inbox INTEGER NOT NULL DEFAULT 0,
     view_mode TEXT NOT NULL CHECK (view_mode IN ('list', 'board')),
+    board_layout TEXT,
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
@@ -177,6 +178,13 @@ export async function ensureDatabaseSchema(db: D1Database): Promise<void> {
       if (!existingCols.has('estimated_minutes')) {
         alterStmts.push(db.prepare(`ALTER TABLE user_tasks ADD COLUMN estimated_minutes INTEGER`));
       }
+
+      const projColsRes = await db.prepare(`PRAGMA table_info(user_projects)`).all<{ name: string }>();
+      const existingProjCols = new Set((projColsRes.results ?? []).map((c) => c.name));
+      if (!existingProjCols.has('board_layout')) {
+        alterStmts.push(db.prepare(`ALTER TABLE user_projects ADD COLUMN board_layout TEXT`));
+      }
+
       if (alterStmts.length > 0) {
         await db.batch(alterStmts);
       }

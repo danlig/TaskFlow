@@ -7,6 +7,7 @@ import {
   FolderKanban,
   Plus,
   Repeat,
+  Sparkles,
   Tag,
   Timer,
   Trash2,
@@ -24,6 +25,7 @@ import {
 } from '../types/todo';
 import { createTask, updateTask } from '../db/database';
 import { getTodayISO } from '../utils/dateUtils';
+import { parseTaskInput } from '../utils/nlpParser';
 import { BottomSheet } from './BottomSheet';
 import { TaskCheckbox } from './TaskCheckbox';
 
@@ -79,13 +81,51 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
     .filter((t) => t.parentId === task.id)
     .sort((a, b) => Number(a.isCompleted) - Number(b.isCompleted) || a.order - b.order);
 
+  const parsedTitle =
+    !isReadOnly && title.trim() !== task.title
+      ? parseTaskInput(title, editableProjects, isSharedProject ? [] : labels)
+      : {
+          cleanTitle: title.trim(),
+          dueDate: null,
+          dueTime: null,
+          recurrence: null,
+          priority: null,
+          projectId: null,
+          labelIds: [] as string[],
+          tokens: [],
+        };
+
   const commitTitle = async () => {
     if (isReadOnly) {
       setTitle(task.title);
       return;
     }
     const trimmed = title.trim();
-    if (trimmed && trimmed !== task.title) {
+    if (!trimmed) {
+      setTitle(task.title);
+      return;
+    }
+
+    if (parsedTitle.tokens.length > 0) {
+      const nextTitle = parsedTitle.cleanTitle || trimmed;
+      const patch: Partial<Task> = { title: nextTitle };
+      if (parsedTitle.dueDate !== null) patch.dueDate = parsedTitle.dueDate;
+      if (parsedTitle.dueTime !== null) patch.dueTime = parsedTitle.dueTime;
+      if (parsedTitle.recurrence !== null) patch.recurrence = parsedTitle.recurrence;
+      if (parsedTitle.priority !== null) patch.priority = parsedTitle.priority;
+      if (!isSharedProject && parsedTitle.projectId !== null && parsedTitle.projectId !== task.projectId) {
+        patch.projectId = parsedTitle.projectId;
+        patch.sectionId = null;
+      }
+      if (!isSharedProject && parsedTitle.labelIds.length > 0) {
+        patch.labelIds = Array.from(new Set([...task.labelIds, ...parsedTitle.labelIds]));
+      }
+      setTitle(nextTitle);
+      await updateTask(task.id, patch);
+      return;
+    }
+
+    if (trimmed !== task.title) {
       await updateTask(task.id, { title: trimmed });
     } else {
       setTitle(task.title);
@@ -213,6 +253,20 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                     : 'text-[#202020] dark:text-[#EDEDED]'
                 }`}
               />
+              {parsedTitle.tokens.length > 0 && (
+                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-md bg-[#FCFAF8] px-2 py-1 text-[11px] text-[#666666] dark:bg-[#262626] dark:text-[#AAAAAA]">
+                  <Sparkles className="h-3 w-3 text-[#DC4C3E]" />
+                  <span>NLP:</span>
+                  {parsedTitle.tokens.map((tok, i) => (
+                    <span
+                      key={`${tok.kind}-${i}`}
+                      className="rounded bg-[#DC4C3E]/10 px-1.5 py-0.5 font-medium text-[#DC4C3E] dark:text-[#FF8A80]"
+                    >
+                      {tok.display}
+                    </span>
+                  ))}
+                </div>
+              )}
               <textarea
                 readOnly={isReadOnly}
                 value={description}

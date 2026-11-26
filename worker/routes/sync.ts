@@ -22,6 +22,7 @@ interface DbProjectRow {
   is_favorite: number;
   is_inbox: number;
   view_mode: 'list' | 'board';
+  board_layout: string | null;
   sort_order: number;
   created_at: number;
   updated_at: number;
@@ -199,29 +200,39 @@ function buildUpsertStatement(
     case 'project': {
       const name = validateString(data.name, 1, 200);
       const color = validateString(data.color ?? '#246FE0', 1, 32);
-      const viewMode = data.viewMode === 'board' ? 'board' : data.viewMode === 'list' ? 'list' : null;
+      const rawViewMode =
+        data.viewMode === 'workflow'
+          ? 'workflow'
+          : data.viewMode === 'board'
+            ? 'board'
+            : data.viewMode === 'list'
+              ? 'list'
+              : null;
       const order = validateNumber(data.order, 0);
       const createdAt = clampTimestamp(data.createdAt ?? updatedAt, now);
-      if (!name || !color || !viewMode || order === null || createdAt === null) return null;
+      if (!name || !color || !rawViewMode || order === null || createdAt === null) return null;
+      const dbViewMode = rawViewMode === 'list' ? 'list' : 'board';
+      const boardLayout = rawViewMode === 'workflow' ? 'workflow' : rawViewMode === 'board' ? 'board' : null;
       const isInbox = id === 'inbox' ? 1 : data.isInbox ? 1 : 0;
       const isFavorite = data.isFavorite ? 1 : 0;
 
       return env.DB.prepare(
         `INSERT INTO user_projects (
-           user_id, id, name, color, is_favorite, is_inbox, view_mode, sort_order, created_at, updated_at, sync_seq, deleted_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+           user_id, id, name, color, is_favorite, is_inbox, view_mode, board_layout, sort_order, created_at, updated_at, sync_seq, deleted_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
          ON CONFLICT(user_id, id) DO UPDATE SET
            name = excluded.name,
            color = excluded.color,
            is_favorite = excluded.is_favorite,
            is_inbox = excluded.is_inbox,
            view_mode = excluded.view_mode,
+           board_layout = excluded.board_layout,
            sort_order = excluded.sort_order,
            updated_at = excluded.updated_at,
            sync_seq = excluded.sync_seq,
            deleted_at = NULL
          ${useLww ? `${lwwClause}user_projects.updated_at` : ''}`
-      ).bind(userId, id, name, color, isFavorite, isInbox, viewMode, order, createdAt, updatedAt, seq);
+      ).bind(userId, id, name, color, isFavorite, isInbox, dbViewMode, boardLayout, order, createdAt, updatedAt, seq);
     }
 
     case 'section': {
@@ -478,7 +489,7 @@ export async function handleSyncRoute(
     const [projRes, secRes, taskRes, lblRes, fltRes, sharedCountsRes, sharedProjRes, sharedSecRes, sharedTaskRes] =
       await env.DB.batch([
         env.DB.prepare(
-          `SELECT id, name, color, is_favorite, is_inbox, view_mode, sort_order, created_at, updated_at, deleted_at
+          `SELECT id, name, color, is_favorite, is_inbox, view_mode, board_layout, sort_order, created_at, updated_at, deleted_at
            FROM user_projects WHERE user_id = ? AND ${filterClause}`
         ).bind(...bindParams),
         env.DB.prepare(
@@ -507,7 +518,7 @@ export async function handleSyncRoute(
         ).bind(userId),
         env.DB.prepare(
           `SELECT p.user_id AS owner_id, u.username AS owner_username, ps.role AS share_role,
-                  p.id, p.name, p.color, p.is_favorite, p.is_inbox, p.view_mode, p.sort_order, p.created_at, p.updated_at
+                  p.id, p.name, p.color, p.is_favorite, p.is_inbox, p.view_mode, p.board_layout, p.sort_order, p.created_at, p.updated_at
            FROM project_shares ps
            INNER JOIN user_projects p
              ON p.user_id = ps.project_owner_id AND p.id = ps.project_id
@@ -556,7 +567,7 @@ export async function handleSyncRoute(
       color: r.color,
       isFavorite: Boolean(r.is_favorite),
       isInbox: false,
-      viewMode: r.view_mode,
+      viewMode: r.board_layout === 'workflow' ? 'workflow' : r.view_mode,
       order: r.sort_order,
       createdAt: r.created_at,
       updatedAt: r.updated_at,
@@ -621,7 +632,7 @@ export async function handleSyncRoute(
       color: r.color,
       isFavorite: Boolean(r.is_favorite),
       isInbox: Boolean(r.is_inbox),
-      viewMode: r.view_mode,
+      viewMode: r.board_layout === 'workflow' ? 'workflow' : r.view_mode,
       order: r.sort_order,
       createdAt: r.created_at,
       updatedAt: r.updated_at,

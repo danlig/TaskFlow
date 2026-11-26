@@ -20,7 +20,7 @@ import { api } from './api/client';
 import { clearSampleData, ensureInitialized } from './db/seed';
 import { AuthSyncProvider, useAuthSync } from './context/AuthSyncContext';
 import { ContextMenuProvider } from './context/ContextMenuContext';
-import { PomodoroProvider } from './context/PomodoroContext';
+import { PomodoroProvider, usePomodoro } from './context/PomodoroContext';
 import { useToast, ToastProvider } from './context/ToastContext';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { usePwaInstall } from './hooks/usePwaInstall';
@@ -53,6 +53,7 @@ import { UpcomingView } from './components/UpcomingView';
 const MainShell: React.FC = () => {
   const { showToast } = useToast();
   const { user, authLoading, syncNow } = useAuthSync();
+  const { setPanelOpen: setPomodoroOpen } = usePomodoro();
   const { theme, cycleTheme } = useTheme();
   const { canInstall, promptInstall } = usePwaInstall();
   useTaskNotifications();
@@ -194,7 +195,8 @@ const MainShell: React.FC = () => {
     setShareProjectId(null);
     setProjectModalOpen(false);
     setDetailTaskId(null);
-  }, []);
+    setPomodoroOpen(false);
+  }, [setPomodoroOpen]);
 
   useKeyboardShortcuts({
     onQuickAdd: () => setQuickAddOpen(true),
@@ -709,7 +711,7 @@ const MainShell: React.FC = () => {
         onJoined={(projectId) => setActiveView({ type: 'project', projectId })}
       />
 
-      <PomodoroWidget tasks={tasks} onToggleComplete={handleToggleComplete} />
+      <PomodoroWidget tasks={tasks} projects={projects} onToggleComplete={handleToggleComplete} />
     </div>
   );
 };
