@@ -19,6 +19,8 @@ import {
 import { api } from './api/client';
 import { clearSampleData, ensureInitialized } from './db/seed';
 import { AuthSyncProvider, useAuthSync } from './context/AuthSyncContext';
+import { ContextMenuProvider } from './context/ContextMenuContext';
+import { PomodoroProvider } from './context/PomodoroContext';
 import { useToast, ToastProvider } from './context/ToastContext';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { usePwaInstall } from './hooks/usePwaInstall';
@@ -29,11 +31,13 @@ import { addDaysISO, getTodayISO } from './utils/dateUtils';
 import type { TaskComposerValues } from './components/InlineTaskEditor';
 import { AccountModal } from './components/AccountModal';
 import { AdminModal } from './components/AdminModal';
+import { CalendarView } from './components/CalendarView';
 import { CompletedView } from './components/CompletedView';
 import { FiltersLabelsView } from './components/FiltersLabelsView';
 import { InboxView } from './components/InboxView';
 import { JoinProjectModal } from './components/JoinProjectModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
+import { PomodoroWidget } from './components/PomodoroWidget';
 import { ProjectModal } from './components/ProjectModal';
 import { ProjectView } from './components/ProjectView';
 import { PublicProjectView } from './components/PublicProjectView';
@@ -209,6 +213,7 @@ const MainShell: React.FC = () => {
       dueTime: values.dueTime,
       recurrence: values.recurrence,
       labelIds: values.labelIds,
+      kanbanStatus: values.kanbanStatus,
     });
   };
 
@@ -298,6 +303,8 @@ const MainShell: React.FC = () => {
         return { title: 'Inbox' };
       case 'upcoming':
         return { title: 'Prossimi' };
+      case 'calendar':
+        return { title: 'Calendario' };
       case 'filters-labels':
         return { title: 'Filtri ed etichette' };
       case 'completed':
@@ -388,6 +395,16 @@ const MainShell: React.FC = () => {
             onOpenDetail={(t) => setDetailTaskId(t.id)}
             onDeleteTask={handleDeleteTask}
             onRescheduleOverdue={handleRescheduleOverdue}
+          />
+        );
+      case 'calendar':
+        return (
+          <CalendarView
+            tasks={tasks}
+            projects={projects}
+            subtaskStatsByParent={subtaskStatsByParent}
+            onToggleComplete={handleToggleComplete}
+            onOpenDetail={(t) => setDetailTaskId(t.id)}
           />
         );
       case 'filters-labels':
@@ -691,6 +708,8 @@ const MainShell: React.FC = () => {
         onClose={() => setJoinProjectOpen(false)}
         onJoined={(projectId) => setActiveView({ type: 'project', projectId })}
       />
+
+      <PomodoroWidget tasks={tasks} onToggleComplete={handleToggleComplete} />
     </div>
   );
 };
@@ -698,9 +717,13 @@ const MainShell: React.FC = () => {
 export function App() {
   return (
     <ToastProvider>
-      <AuthSyncProvider>
-        <MainShell />
-      </AuthSyncProvider>
+      <ContextMenuProvider>
+        <PomodoroProvider>
+          <AuthSyncProvider>
+            <MainShell />
+          </AuthSyncProvider>
+        </PomodoroProvider>
+      </ContextMenuProvider>
     </ToastProvider>
   );
 }

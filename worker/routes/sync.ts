@@ -54,6 +54,8 @@ interface DbTaskRow {
   is_completed: number;
   completed_at: number | null;
   sort_order: number;
+  kanban_status: 'todo' | 'in_progress' | 'done' | null;
+  estimated_minutes: number | null;
   created_at: number;
   updated_at: number;
   deleted_at: number | null;
@@ -302,12 +304,33 @@ function buildUpsertStatement(
       const createdAt = clampTimestamp(data.createdAt ?? updatedAt, now);
       if (order === null || createdAt === null) return null;
 
+      const kanbanStatus =
+        data.kanbanStatus === null || data.kanbanStatus === undefined
+          ? null
+          : data.kanbanStatus === 'todo' ||
+              data.kanbanStatus === 'in_progress' ||
+              data.kanbanStatus === 'done'
+            ? data.kanbanStatus
+            : undefined;
+      if (kanbanStatus === undefined) return null;
+
+      const estimatedMinutes =
+        data.estimatedMinutes === null || data.estimatedMinutes === undefined
+          ? null
+          : typeof data.estimatedMinutes === 'number' &&
+              Number.isInteger(data.estimatedMinutes) &&
+              data.estimatedMinutes >= 5 &&
+              data.estimatedMinutes <= 480
+            ? data.estimatedMinutes
+            : undefined;
+      if (estimatedMinutes === undefined) return null;
+
       return env.DB.prepare(
         `INSERT INTO user_tasks (
            user_id, id, title, description, project_id, section_id, parent_id, priority,
            due_date, due_time, recurrence_json, label_ids_json, is_completed, completed_at,
-           sort_order, created_at, updated_at, sync_seq, deleted_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+           sort_order, kanban_status, estimated_minutes, created_at, updated_at, sync_seq, deleted_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
          ON CONFLICT(user_id, id) DO UPDATE SET
            title = excluded.title,
            description = excluded.description,
@@ -322,6 +345,8 @@ function buildUpsertStatement(
            is_completed = excluded.is_completed,
            completed_at = excluded.completed_at,
            sort_order = excluded.sort_order,
+           kanban_status = excluded.kanban_status,
+           estimated_minutes = excluded.estimated_minutes,
            updated_at = excluded.updated_at,
            sync_seq = excluded.sync_seq,
            deleted_at = NULL
@@ -342,6 +367,8 @@ function buildUpsertStatement(
         isCompleted,
         completedAt,
         order,
+        kanbanStatus,
+        estimatedMinutes,
         createdAt,
         updatedAt,
         seq
@@ -460,7 +487,7 @@ export async function handleSyncRoute(
         ).bind(...bindParams),
         env.DB.prepare(
           `SELECT id, title, description, project_id, section_id, parent_id, priority, due_date, due_time,
-                  recurrence_json, label_ids_json, is_completed, completed_at, sort_order, created_at, updated_at, deleted_at
+                  recurrence_json, label_ids_json, is_completed, completed_at, sort_order, kanban_status, estimated_minutes, created_at, updated_at, deleted_at
            FROM user_tasks WHERE user_id = ? AND ${filterClause}`
         ).bind(...bindParams),
         env.DB.prepare(
@@ -502,7 +529,7 @@ export async function handleSyncRoute(
         env.DB.prepare(
           `SELECT t.user_id AS project_owner_id, t.id, t.title, t.description, t.project_id, t.section_id, t.parent_id,
                   t.priority, t.due_date, t.due_time, t.recurrence_json, t.label_ids_json,
-                  t.is_completed, t.completed_at, t.sort_order, t.created_at, t.updated_at
+                  t.is_completed, t.completed_at, t.sort_order, t.kanban_status, t.estimated_minutes, t.created_at, t.updated_at
            FROM project_shares ps
            INNER JOIN user_projects p
              ON p.user_id = ps.project_owner_id AND p.id = ps.project_id
@@ -580,6 +607,8 @@ export async function handleSyncRoute(
         isCompleted: Boolean(r.is_completed),
         completedAt: r.completed_at,
         order: r.sort_order,
+        kanbanStatus: r.kanban_status ?? null,
+        estimatedMinutes: r.estimated_minutes ?? null,
         createdAt: r.created_at,
         updatedAt: r.updated_at,
         deletedAt: null,
@@ -641,6 +670,8 @@ export async function handleSyncRoute(
         isCompleted: Boolean(r.is_completed),
         completedAt: r.completed_at,
         order: r.sort_order,
+        kanbanStatus: r.kanban_status ?? null,
+        estimatedMinutes: r.estimated_minutes ?? null,
         createdAt: r.created_at,
         updatedAt: r.updated_at,
         deletedAt: r.deleted_at,

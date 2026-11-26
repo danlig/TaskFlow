@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Calendar,
   CalendarDays,
+  CalendarRange,
   CheckCircle2,
   Cloud,
   CloudOff,
@@ -26,11 +27,45 @@ import {
   Sun,
   Tag,
   Ticket,
+  Timer,
   Trash2,
   Users,
 } from 'lucide-react';
 import { useAuthSync } from '../context/AuthSyncContext';
+import { useContextMenu, useLongPress, type ContextMenuItem } from '../context/ContextMenuContext';
+import { usePomodoro } from '../context/PomodoroContext';
 import type { AppSettings, Label, Project, SavedFilter, ViewSelection } from '../types/todo';
+import { formatTimerMMSS } from './PomodoroWidget';
+
+const SidebarProjectRow: React.FC<{
+  className: string;
+  onClick: () => void;
+  onOpenContext: (x: number, y: number) => void;
+  children: React.ReactNode;
+}> = ({ className, onClick, onOpenContext, children }) => {
+  const longPress = useLongPress(onOpenContext, false, 500);
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        if (longPress.shouldSuppressClick()) return;
+        onClick();
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onOpenContext(e.clientX, e.clientY);
+      }}
+      onTouchStart={longPress.onTouchStart}
+      onTouchMove={longPress.onTouchMove}
+      onTouchEnd={longPress.onTouchEnd}
+      onTouchCancel={longPress.onTouchCancel}
+      className={className}
+    >
+      {children}
+    </button>
+  );
+};
 
 interface SidebarProps {
   isOpen: boolean;
@@ -97,6 +132,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCycleTheme,
 }) => {
   const { user, syncStatus, pendingAdminCount } = useAuthSync();
+  const { openContextMenu } = useContextMenu();
+  const { isRunning: pomoRunning, secondsLeft: pomoSeconds, setPanelOpen: setPomodoroOpen } = usePomodoro();
   const [menuProjectId, setMenuProjectId] = React.useState<string | null>(null);
 
   const todayDayNum = new Date().getDate();
@@ -312,6 +349,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
             <button
               type="button"
+              onClick={() => selectAndClose({ type: 'calendar' })}
+              className={navBtnClass(isNavActive({ type: 'calendar' }))}
+            >
+              <span className="flex items-center gap-2.5">
+                <CalendarRange className="h-[18px] w-[18px] text-[#158FAD]" />
+                <span>Calendario</span>
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => runActionAndCloseMobile(() => setPomodoroOpen(true))}
+              className={navBtnClass(false)}
+            >
+              <span className="flex items-center gap-2.5">
+                <Timer className="h-[18px] w-[18px] text-[#DC4C3E]" />
+                <span>Pomodoro</span>
+              </span>
+              {pomoRunning && (
+                <span className="rounded-full bg-[#DC4C3E]/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#DC4C3E] dark:text-[#FF7A6E]">
+                  {formatTimerMMSS(pomoSeconds)}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => selectAndClose({ type: 'filters-labels' })}
               className={navBtnClass(isNavActive({ type: 'filters-labels' }))}
             >
@@ -433,11 +497,50 @@ export const Sidebar: React.FC<SidebarProps> = ({
               ) : (
                 ownedProjects.map((proj) => {
                   const active = isNavActive({ type: 'project', projectId: proj.id });
+                  const openOwnedCtx = (x: number, y: number) => {
+                    const ctxItems: ContextMenuItem[] = [];
+                    if (user) {
+                      ctxItems.push({
+                        type: 'action',
+                        id: 'share',
+                        label: 'Condividi progetto',
+                        icon: <Users className="h-3.5 w-3.5 text-[#DC4C3E]" />,
+                        onSelect: () => runActionAndCloseMobile(() => onShareProject(proj)),
+                      });
+                    }
+                    ctxItems.push(
+                      {
+                        type: 'action',
+                        id: 'fav',
+                        label: proj.isFavorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti',
+                        icon: <Star className="h-3.5 w-3.5 text-[#EB8909]" />,
+                        onSelect: () => onToggleFavoriteProject(proj),
+                      },
+                      {
+                        type: 'action',
+                        id: 'edit',
+                        label: 'Modifica progetto',
+                        icon: <Settings className="h-3.5 w-3.5" />,
+                        onSelect: () => runActionAndCloseMobile(() => onEditProject(proj)),
+                      },
+                      { type: 'divider', id: 'div-p' },
+                      {
+                        type: 'action',
+                        id: 'del',
+                        label: 'Elimina progetto',
+                        icon: <Trash2 className="h-3.5 w-3.5" />,
+                        danger: true,
+                        onSelect: () => void onDeleteProject(proj),
+                      }
+                    );
+                    openContextMenu(x, y, ctxItems, proj.name);
+                  };
+
                   return (
                     <div key={proj.id} className="relative">
-                      <button
-                        type="button"
+                      <SidebarProjectRow
                         onClick={() => selectAndClose({ type: 'project', projectId: proj.id })}
+                        onOpenContext={openOwnedCtx}
                         className={navBtnClass(active)}
                       >
                         <span className="flex min-w-0 items-center gap-2.5">
@@ -465,7 +568,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             <MoreHorizontal className="h-4 w-4" />
                           </span>
                         </span>
-                      </button>
+                      </SidebarProjectRow>
 
                       {menuProjectId === proj.id && (
                         <>
@@ -566,11 +669,29 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 ) : (
                   sharedProjects.map((proj) => {
                     const active = isNavActive({ type: 'project', projectId: proj.id });
+                    const openSharedCtx = (x: number, y: number) => {
+                      openContextMenu(
+                        x,
+                        y,
+                        [
+                          {
+                            type: 'action',
+                            id: 'leave',
+                            label: 'Lascia progetto',
+                            icon: <LogOut className="h-3.5 w-3.5" />,
+                            danger: true,
+                            onSelect: () => void onLeaveProject(proj),
+                          },
+                        ],
+                        proj.name
+                      );
+                    };
+
                     return (
                       <div key={proj.id} className="relative">
-                        <button
-                          type="button"
+                        <SidebarProjectRow
                           onClick={() => selectAndClose({ type: 'project', projectId: proj.id })}
+                          onOpenContext={openSharedCtx}
                           className={navBtnClass(active)}
                         >
                           <span className="flex min-w-0 items-center gap-2.5">
@@ -605,7 +726,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               <MoreHorizontal className="h-4 w-4" />
                             </span>
                           </span>
-                        </button>
+                        </SidebarProjectRow>
 
                         {menuProjectId === proj.id && (
                           <>

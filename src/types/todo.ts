@@ -10,6 +10,7 @@ export interface RecurrenceRule {
 
 export type ShareRole = 'editor' | 'viewer';
 export type ProjectRole = 'owner' | ShareRole;
+export type KanbanStatus = 'todo' | 'in_progress' | 'done';
 
 export interface Project {
   id: string;
@@ -56,6 +57,8 @@ export interface Task {
   isCompleted: boolean;
   completedAt: number | null;
   order: number;
+  kanbanStatus?: KanbanStatus | null;
+  estimatedMinutes?: number | null;
   notifiedAt: number | null;
   createdAt: number;
   updatedAt?: number;
@@ -166,6 +169,7 @@ export type ViewSelection =
   | { type: 'inbox' }
   | { type: 'today' }
   | { type: 'upcoming' }
+  | { type: 'calendar' }
   | { type: 'filters-labels' }
   | { type: 'completed' }
   | { type: 'project'; projectId: string }

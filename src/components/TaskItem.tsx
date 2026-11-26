@@ -1,17 +1,25 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import {
   Calendar,
   Check,
+  CheckCircle2,
+  Copy,
+  ExternalLink,
   GripVertical,
   Hash,
   ListTree,
   Pencil,
   Repeat,
   Tag,
+  Timer,
   Trash2,
 } from 'lucide-react';
-import type { Label, Project, Task } from '../types/todo';
-import { formatDueDateLabel } from '../utils/dateUtils';
+import { useContextMenu, useLongPress, type ContextMenuItem } from '../context/ContextMenuContext';
+import { usePomodoro } from '../context/PomodoroContext';
+import { useToast } from '../context/ToastContext';
+import { duplicateTask, updateTask } from '../db/database';
+import { PRIORITY_CONFIG, type Label, type Priority, type Project, type Task } from '../types/todo';
+import { addDaysISO, formatDueDateLabel, getTodayISO } from '../utils/dateUtils';
 import { formatRecurrenceItalian } from '../utils/recurrence';
 import { TaskCheckbox } from './TaskCheckbox';
 
@@ -43,15 +51,19 @@ export const TaskItem: React.FC<TaskItemProps> = ({
   onDelete,
 }) => {
   const isReadOnly = Boolean(readOnly || project?.shareRole === 'viewer');
+  const { openContextMenu } = useContextMenu();
+  const { startForTask } = usePomodoro();
+  const { showToast } = useToast();
+
   const dateInfo = formatDueDateLabel(task.dueDate, task.dueTime);
   const dateToneClass =
     dateInfo.tone === 'overdue'
       ? 'text-[#D1453B]'
       : dateInfo.tone === 'today'
-      ? 'text-[#058527] dark:text-[#4BB543]'
-      : dateInfo.tone === 'tomorrow'
-      ? 'text-[#AD6200] dark:text-[#EB8909]'
-      : 'text-[#666666] dark:text-[#A0A0A0]';
+        ? 'text-[#058527] dark:text-[#4BB543]'
+        : dateInfo.tone === 'tomorrow'
+          ? 'text-[#AD6200] dark:text-[#EB8909]'
+          : 'text-[#666666] dark:text-[#A0A0A0]';
 
   const taskLabels = labels.filter((l) => task.labelIds.includes(l.id));
 
@@ -65,7 +77,128 @@ export const TaskItem: React.FC<TaskItemProps> = ({
   }>({ startX: 0, startY: 0, locked: null, moved: false });
   const suppressClickUntilRef = useRef(0);
 
+  const openTaskMenu = useCallback(
+    (x: number, y: number) => {
+      const today = getTodayISO();
+      const tomorrow = addDaysISO(today, 1);
+
+      const items: ContextMenuItem[] = [
+        {
+          type: 'action',
+          id: 'open',
+          label: 'Apri dettagli',
+          icon: <ExternalLink className="h-3.5 w-3.5" />,
+          onSelect: () => onOpenDetail(task),
+        },
+        {
+          type: 'action',
+          id: 'pomodoro',
+          label: 'Avvia Pomodoro',
+          icon: <Timer className="h-3.5 w-3.5 text-[#DC4C3E]" />,
+          onSelect: () => startForTask(task.id),
+        },
+      ];
+
+      if (!isReadOnly) {
+        items.push(
+          {
+            type: 'action',
+            id: 'toggle',
+            label: task.isCompleted ? 'Segna come da fare' : 'Completa attività',
+            icon: <CheckCircle2 className="h-3.5 w-3.5 text-[#058527]" />,
+            onSelect: () => onToggleComplete(task),
+          },
+          ...(onEditInline
+            ? [
+                {
+                  type: 'action' as const,
+                  id: 'edit',
+                  label: 'Modifica',
+                  icon: <Pencil className="h-3.5 w-3.5" />,
+                  onSelect: () => onEditInline(task),
+                },
+              ]
+            : []),
+          { type: 'divider', id: 'div-1' },
+          {
+            type: 'row',
+            id: 'due',
+            label: 'Scadenza',
+            actions: [
+              {
+                id: 'today',
+                label: 'Oggi',
+                active: task.dueDate === today,
+                onSelect: () => void updateTask(task.id, { dueDate: today }),
+              },
+              {
+                id: 'tomorrow',
+                label: 'Domani',
+                active: task.dueDate === tomorrow,
+                onSelect: () => void updateTask(task.id, { dueDate: tomorrow }),
+              },
+              {
+                id: 'none',
+                label: 'Nessuna',
+                active: task.dueDate === null,
+                onSelect: () => void updateTask(task.id, { dueDate: null, dueTime: null }),
+              },
+            ],
+          },
+          {
+            type: 'row',
+            id: 'priority',
+            label: 'Priorità',
+            actions: ([1, 2, 3, 4] as Priority[]).map((p) => ({
+              id: `p${p}`,
+              label: `P${p}`,
+              color: PRIORITY_CONFIG[p].color,
+              active: task.priority === p,
+              onSelect: () => void updateTask(task.id, { priority: p }),
+            })),
+          },
+          { type: 'divider', id: 'div-2' },
+          {
+            type: 'action',
+            id: 'duplicate',
+            label: 'Duplica attività',
+            icon: <Copy className="h-3.5 w-3.5" />,
+            onSelect: () => {
+              void duplicateTask(task.id).then((copy) => {
+                if (copy) showToast({ message: 'Attività duplicata' });
+              });
+            },
+          },
+          {
+            type: 'action',
+            id: 'delete',
+            label: 'Elimina',
+            icon: <Trash2 className="h-3.5 w-3.5" />,
+            danger: true,
+            onSelect: () => onDelete(task),
+          }
+        );
+      }
+
+      openContextMenu(x, y, items, task.title);
+    },
+    [
+      isReadOnly,
+      onDelete,
+      onEditInline,
+      onOpenDetail,
+      onToggleComplete,
+      openContextMenu,
+      showToast,
+      startForTask,
+      task,
+    ]
+  );
+
+  const longPress = useLongPress(openTaskMenu, false, 500);
+
   const handleTouchStart = (e: React.TouchEvent) => {
+    longPress.onTouchStart(e);
     if (isReadOnly || e.touches.length !== 1) return;
     const t = e.touches[0];
     swipeRef.current = {
@@ -77,7 +210,8 @@ export const TaskItem: React.FC<TaskItemProps> = ({
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
-    if (e.touches.length !== 1) return;
+    longPress.onTouchMove(e);
+    if (isReadOnly || e.touches.length !== 1) return;
     const t = e.touches[0];
     const dx = t.clientX - swipeRef.current.startX;
     const dy = t.clientY - swipeRef.current.startY;
@@ -100,6 +234,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
   };
 
   const finishSwipe = () => {
+    longPress.onTouchEnd();
     const wasHorizontal = swipeRef.current.locked === 'horizontal';
     const currentOffset = offsetX;
 
@@ -112,7 +247,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
     swipeRef.current.locked = null;
     swipeRef.current.moved = false;
 
-    if (!wasHorizontal) return;
+    if (!wasHorizontal || isReadOnly) return;
 
     if (currentOffset >= 72) {
       navigator.vibrate?.(12);
@@ -124,7 +259,14 @@ export const TaskItem: React.FC<TaskItemProps> = ({
   };
 
   return (
-    <div className="relative overflow-hidden border-b border-[#F0F0F0] dark:border-[#2A2A2A]">
+    <div
+      className="relative overflow-hidden border-b border-[#F0F0F0] dark:border-[#2A2A2A]"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        openTaskMenu(e.clientX, e.clientY);
+      }}
+    >
       {offsetX !== 0 && (
         <div
           className={`absolute inset-0 flex items-center px-4 text-xs font-semibold text-white ${
@@ -151,7 +293,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
         onTouchEnd={finishSwipe}
         onTouchCancel={finishSwipe}
         onClick={() => {
-          if (Date.now() < suppressClickUntilRef.current) return;
+          if (Date.now() < suppressClickUntilRef.current || longPress.shouldSuppressClick()) return;
           onOpenDetail(task);
         }}
         style={
@@ -200,97 +342,97 @@ export const TaskItem: React.FC<TaskItemProps> = ({
             {task.title}
           </div>
 
-        {task.description && (
-          <p className="mt-0.5 line-clamp-1 text-xs text-[#666666] dark:text-[#9A9A9A]">
-            {task.description}
-          </p>
-        )}
+          {task.description && (
+            <p className="mt-0.5 line-clamp-1 text-xs text-[#666666] dark:text-[#9A9A9A]">
+              {task.description}
+            </p>
+          )}
 
-        {(task.dueDate ||
-          task.recurrence ||
-          (subtaskStats && subtaskStats.total > 0) ||
-          taskLabels.length > 0 ||
-          (showProjectBadge && project)) && (
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-            {subtaskStats && subtaskStats.total > 0 && (
-              <span className="inline-flex items-center gap-1 text-[#777777] dark:text-[#999999]">
-                <ListTree className="h-3.5 w-3.5" />
-                {subtaskStats.completed}/{subtaskStats.total}
-              </span>
-            )}
+          {(task.dueDate ||
+            task.recurrence ||
+            (subtaskStats && subtaskStats.total > 0) ||
+            taskLabels.length > 0 ||
+            (showProjectBadge && project)) && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+              {subtaskStats && subtaskStats.total > 0 && (
+                <span className="inline-flex items-center gap-1 text-[#777777] dark:text-[#999999]">
+                  <ListTree className="h-3.5 w-3.5" />
+                  {subtaskStats.completed}/{subtaskStats.total}
+                </span>
+              )}
 
-            {task.dueDate && (
-              <span className={`inline-flex items-center gap-1 font-medium ${dateToneClass}`}>
-                <Calendar className="h-3.5 w-3.5" />
-                {dateInfo.text}
-                {task.recurrence && (
-                  <span title={formatRecurrenceItalian(task.recurrence)}>
-                    <Repeat className="ml-0.5 h-3 w-3 opacity-80" />
-                  </span>
-                )}
-              </span>
-            )}
+              {task.dueDate && (
+                <span className={`inline-flex items-center gap-1 font-medium ${dateToneClass}`}>
+                  <Calendar className="h-3.5 w-3.5" />
+                  {dateInfo.text}
+                  {task.recurrence && (
+                    <span title={formatRecurrenceItalian(task.recurrence)}>
+                      <Repeat className="ml-0.5 h-3 w-3 opacity-80" />
+                    </span>
+                  )}
+                </span>
+              )}
 
-            {!task.dueDate && task.recurrence && (
-              <span className="inline-flex items-center gap-1 text-[#666666] dark:text-[#A0A0A0]">
-                <Repeat className="h-3 w-3" />
-                {formatRecurrenceItalian(task.recurrence)}
-              </span>
-            )}
+              {!task.dueDate && task.recurrence && (
+                <span className="inline-flex items-center gap-1 text-[#666666] dark:text-[#A0A0A0]">
+                  <Repeat className="h-3 w-3" />
+                  {formatRecurrenceItalian(task.recurrence)}
+                </span>
+              )}
 
-            {taskLabels.map((lbl) => (
-              <span
-                key={lbl.id}
-                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium"
-                style={{
-                  color: lbl.color,
-                  backgroundColor: `${lbl.color}18`,
+              {taskLabels.map((lbl) => (
+                <span
+                  key={lbl.id}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium"
+                  style={{
+                    color: lbl.color,
+                    backgroundColor: `${lbl.color}18`,
+                  }}
+                >
+                  <Tag className="h-3 w-3" />
+                  {lbl.name}
+                </span>
+              ))}
+
+              {showProjectBadge && project && (
+                <span className="ml-auto inline-flex items-center gap-1 text-xs text-[#666666] dark:text-[#A0A0A0]">
+                  <span>{project.name}</span>
+                  <Hash className="h-3 w-3" style={{ color: project.color }} />
+                </span>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Azioni rapide desktop su hover (nascoste su mobile: si usa tap o swipe) */}
+        {!isReadOnly && (
+          <div className="hidden shrink-0 items-center gap-1 transition-opacity sm:flex sm:opacity-0 sm:group-hover:opacity-100">
+            {onEditInline && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onEditInline(task);
                 }}
+                className="rounded p-1.5 text-[#777777] hover:bg-[#EAEAEA] hover:text-[#202020] dark:text-[#999999] dark:hover:bg-[#333333] dark:hover:text-white"
+                title="Modifica attività"
               >
-                <Tag className="h-3 w-3" />
-                {lbl.name}
-              </span>
-            ))}
-
-            {showProjectBadge && project && (
-              <span className="ml-auto inline-flex items-center gap-1 text-xs text-[#666666] dark:text-[#A0A0A0]">
-                <span>{project.name}</span>
-                <Hash className="h-3 w-3" style={{ color: project.color }} />
-              </span>
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
             )}
-          </div>
-        )}
-      </div>
-
-      {/* Azioni rapide desktop su hover (nascoste su mobile: si usa tap o swipe) */}
-      {!isReadOnly && (
-        <div className="hidden shrink-0 items-center gap-1 transition-opacity sm:flex sm:opacity-0 sm:group-hover:opacity-100">
-          {onEditInline && (
             <button
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                onEditInline(task);
+                onDelete(task);
               }}
-              className="rounded p-1.5 text-[#777777] hover:bg-[#EAEAEA] hover:text-[#202020] dark:text-[#999999] dark:hover:bg-[#333333] dark:hover:text-white"
-              title="Modifica attività"
+              className="rounded p-1.5 text-[#777777] hover:bg-red-50 hover:text-[#D1453B] dark:text-[#999999] dark:hover:bg-red-950/40 dark:hover:text-[#FF7A6E]"
+              title="Elimina attività"
             >
-              <Pencil className="h-3.5 w-3.5" />
+              <Trash2 className="h-3.5 w-3.5" />
             </button>
-          )}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onDelete(task);
-            }}
-            className="rounded p-1.5 text-[#777777] hover:bg-red-50 hover:text-[#D1453B] dark:text-[#999999] dark:hover:bg-red-950/40 dark:hover:text-[#FF7A6E]"
-            title="Elimina attività"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      )}
+          </div>
+        )}
       </div>
     </div>
   );

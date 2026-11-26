@@ -83,6 +83,8 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     is_completed INTEGER NOT NULL DEFAULT 0,
     completed_at INTEGER,
     sort_order INTEGER NOT NULL DEFAULT 0,
+    kanban_status TEXT,
+    estimated_minutes INTEGER,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     sync_seq INTEGER NOT NULL,
@@ -165,6 +167,20 @@ export async function ensureDatabaseSchema(db: D1Database): Promise<void> {
   if (!promise) {
     promise = (async () => {
       await db.batch(SCHEMA_STATEMENTS.map((sql) => db.prepare(sql)));
+
+      const colsRes = await db.prepare(`PRAGMA table_info(user_tasks)`).all<{ name: string }>();
+      const existingCols = new Set((colsRes.results ?? []).map((c) => c.name));
+      const alterStmts = [];
+      if (!existingCols.has('kanban_status')) {
+        alterStmts.push(db.prepare(`ALTER TABLE user_tasks ADD COLUMN kanban_status TEXT`));
+      }
+      if (!existingCols.has('estimated_minutes')) {
+        alterStmts.push(db.prepare(`ALTER TABLE user_tasks ADD COLUMN estimated_minutes INTEGER`));
+      }
+      if (alterStmts.length > 0) {
+        await db.batch(alterStmts);
+      }
+
       initializedDbs.add(db);
     })().finally(() => {
       pendingInits.delete(db);

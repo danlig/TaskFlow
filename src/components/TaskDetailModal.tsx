@@ -8,9 +8,11 @@ import {
   Plus,
   Repeat,
   Tag,
+  Timer,
   Trash2,
   X,
 } from 'lucide-react';
+import { usePomodoro } from '../context/PomodoroContext';
 import {
   PRIORITY_CONFIG,
   type Label,
@@ -48,6 +50,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   onSelectTask,
   onClose,
 }) => {
+  const { startForTask } = usePomodoro();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
@@ -143,6 +146,18 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              startForTask(task.id);
+              onClose();
+            }}
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium text-[#DC4C3E] hover:bg-[#FFF0EE] dark:hover:bg-[#382725]"
+            title="Avvia Pomodoro per questa attività"
+          >
+            <Timer className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Pomodoro</span>
+          </button>
           {!isReadOnly && (
             <button
               type="button"
@@ -381,6 +396,30 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
               }}
               className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-2.5 text-base outline-none disabled:opacity-60 sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
             />
+          </div>
+
+          <div>
+            <label className="mb-1 flex items-center gap-1.5 font-semibold text-[#666666] dark:text-[#AAAAAA]">
+              <Clock className="h-3.5 w-3.5" /> Durata stimata
+            </label>
+            <select
+              disabled={isReadOnly}
+              value={task.estimatedMinutes ?? ''}
+              onChange={async (e) => {
+                const val = e.target.value ? Number(e.target.value) : null;
+                await updateTask(task.id, { estimatedMinutes: val });
+              }}
+              className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-2.5 text-base outline-none disabled:opacity-60 sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+            >
+              <option value="">Automatica</option>
+              <option value="15">15 minuti</option>
+              <option value="30">30 minuti</option>
+              <option value="45">45 minuti</option>
+              <option value="60">1 ora</option>
+              <option value="90">1 ora 30 min</option>
+              <option value="120">2 ore</option>
+              <option value="180">3 ore</option>
+            </select>
           </div>
 
           <div>

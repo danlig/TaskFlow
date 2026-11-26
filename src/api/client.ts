@@ -320,6 +320,18 @@ export const api = {
     });
   },
 
+  deleteProjectPublicLink(projectId: string): Promise<{ ok: boolean }> {
+    return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/public-link`, {
+      method: 'DELETE',
+    });
+  },
+
+  makeProjectPrivate(projectId: string): Promise<{ ok: boolean }> {
+    return apiFetch(`/api/projects/${encodeURIComponent(projectId)}/make-private`, {
+      method: 'POST',
+    });
+  },
+
   getPublicProject(token: string): Promise<PublicProjectPayload> {
     return apiFetch(`/api/public/projects/${encodeURIComponent(token)}`, {
       skipUnauthorizedCallback: true,

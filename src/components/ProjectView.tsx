@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   DndContext,
   DragOverlay,
@@ -19,10 +19,14 @@ import {
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import {
+  ArrowRight,
   Calendar,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Columns3,
+  Copy,
+  ExternalLink,
   Eye,
   Hash,
   List,
@@ -32,17 +36,30 @@ import {
   Repeat,
   Star,
   Tag,
+  Timer,
   Trash2,
   Users,
 } from 'lucide-react';
+import { useContextMenu, useLongPress, type ContextMenuItem } from '../context/ContextMenuContext';
+import { usePomodoro } from '../context/PomodoroContext';
+import { useToast } from '../context/ToastContext';
 import {
   createSection,
   deleteSectionCascade,
+  duplicateTask,
+  moveTaskKanban,
   reorderTasks,
   updateProject,
   updateSection,
 } from '../db/database';
-import { PRIORITY_CONFIG, type Label, type Project, type Section, type Task } from '../types/todo';
+import {
+  PRIORITY_CONFIG,
+  type KanbanStatus,
+  type Label,
+  type Project,
+  type Section,
+  type Task,
+} from '../types/todo';
 import { formatDueDateLabel } from '../utils/dateUtils';
 import { InlineTaskEditor, type TaskComposerValues } from './InlineTaskEditor';
 import { TaskCheckbox } from './TaskCheckbox';
@@ -74,6 +91,28 @@ function parseColumnId(colId: string): string | null | undefined {
   if (colId.startsWith('col:')) return colId.slice(4);
   return undefined;
 }
+
+function getKanbanColumnId(status: KanbanStatus): string {
+  return `kanban:${status}`;
+}
+
+function parseKanbanColumnId(id: string): KanbanStatus | undefined {
+  if (id === 'kanban:todo') return 'todo';
+  if (id === 'kanban:in_progress') return 'in_progress';
+  if (id === 'kanban:done') return 'done';
+  return undefined;
+}
+
+function resolveTaskKanbanColumn(task: Task): KanbanStatus {
+  if (task.isCompleted) return 'done';
+  return task.kanbanStatus === 'in_progress' ? 'in_progress' : 'todo';
+}
+
+const KANBAN_COLUMNS: Array<{ status: KanbanStatus; title: string; dotColor: string }> = [
+  { status: 'todo', title: 'To-do', dotColor: '#808080' },
+  { status: 'in_progress', title: 'In progress', dotColor: '#246FE0' },
+  { status: 'done', title: 'Done', dotColor: '#058527' },
+];
 
 // Sortable list item wrapper
 const SortableListTask: React.FC<{
@@ -131,8 +170,22 @@ const KanbanCard: React.FC<{
   readOnly?: boolean;
   onToggleComplete: (task: Task) => void;
   onOpenDetail: (task: Task) => void;
+  onDeleteTask?: (task: Task) => void;
   isOverlay?: boolean;
-}> = ({ task, labels, subtaskStats, readOnly = false, onToggleComplete, onOpenDetail, isOverlay }) => {
+}> = ({
+  task,
+  labels,
+  subtaskStats,
+  readOnly = false,
+  onToggleComplete,
+  onOpenDetail,
+  onDeleteTask,
+  isOverlay,
+}) => {
+  const { openContextMenu } = useContextMenu();
+  const { startForTask } = usePomodoro();
+  const { showToast } = useToast();
+
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: task.id,
     disabled: readOnly,
@@ -144,6 +197,74 @@ const KanbanCard: React.FC<{
     opacity: isDragging && !isOverlay ? 0.35 : 1,
   };
 
+  const currentCol = resolveTaskKanbanColumn(task);
+
+  const openCardMenu = useCallback(
+    (x: number, y: number) => {
+      const items: ContextMenuItem[] = [
+        {
+          type: 'action',
+          id: 'open',
+          label: 'Apri dettagli',
+          icon: <ExternalLink className="h-3.5 w-3.5" />,
+          onSelect: () => onOpenDetail(task),
+        },
+        {
+          type: 'action',
+          id: 'pomodoro',
+          label: 'Avvia Pomodoro',
+          icon: <Timer className="h-3.5 w-3.5 text-[#DC4C3E]" />,
+          onSelect: () => startForTask(task.id),
+        },
+      ];
+
+      if (!readOnly) {
+        items.push(
+          { type: 'divider', id: 'div-move' },
+          {
+            type: 'row',
+            id: 'move-col',
+            label: 'Sposta in colonna',
+            actions: KANBAN_COLUMNS.map((c) => ({
+              id: c.status,
+              label: c.title,
+              active: currentCol === c.status,
+              onSelect: () => void moveTaskKanban(task.id, c.status),
+            })),
+          },
+          { type: 'divider', id: 'div-actions' },
+          {
+            type: 'action',
+            id: 'dup',
+            label: 'Duplica attività',
+            icon: <Copy className="h-3.5 w-3.5" />,
+            onSelect: () => {
+              void duplicateTask(task.id).then((c) => {
+                if (c) showToast({ message: 'Attività duplicata' });
+              });
+            },
+          }
+        );
+
+        if (onDeleteTask) {
+          items.push({
+            type: 'action',
+            id: 'delete',
+            label: 'Elimina',
+            icon: <Trash2 className="h-3.5 w-3.5" />,
+            danger: true,
+            onSelect: () => onDeleteTask(task),
+          });
+        }
+      }
+
+      openContextMenu(x, y, items, task.title);
+    },
+    [currentCol, onDeleteTask, onOpenDetail, openContextMenu, readOnly, showToast, startForTask, task]
+  );
+
+  const longPress = useLongPress(openCardMenu, Boolean(isOverlay), 500);
+
   const dateInfo = formatDueDateLabel(task.dueDate, task.dueTime);
   const taskLabels = labels.filter((l) => task.labelIds.includes(l.id));
 
@@ -153,7 +274,20 @@ const KanbanCard: React.FC<{
       style={style}
       {...(readOnly ? {} : attributes)}
       {...(readOnly ? {} : listeners)}
-      onClick={() => onOpenDetail(task)}
+      onTouchStart={longPress.onTouchStart}
+      onTouchMove={longPress.onTouchMove}
+      onTouchEnd={longPress.onTouchEnd}
+      onTouchCancel={longPress.onTouchCancel}
+      onContextMenu={(e) => {
+        if (isOverlay) return;
+        e.preventDefault();
+        e.stopPropagation();
+        openCardMenu(e.clientX, e.clientY);
+      }}
+      onClick={() => {
+        if (longPress.shouldSuppressClick()) return;
+        onOpenDetail(task);
+      }}
       className={`${readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'} rounded-xl border border-[#E6E6E6] bg-white p-3 shadow-xs transition-shadow hover:shadow-md dark:border-[#353535] dark:bg-[#262626] ${
         isOverlay ? 'rotate-1 shadow-xl ring-2 ring-[#DC4C3E]/40' : ''
       }`}
@@ -169,7 +303,13 @@ const KanbanCard: React.FC<{
           />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium leading-snug text-[#202020] break-words dark:text-[#EDEDED]">
+          <div
+            className={`text-sm font-medium leading-snug break-words ${
+              task.isCompleted
+                ? 'text-[#888888] line-through dark:text-[#777777]'
+                : 'text-[#202020] dark:text-[#EDEDED]'
+            }`}
+          >
             {task.title}
           </div>
           {task.description && (
@@ -188,11 +328,11 @@ const KanbanCard: React.FC<{
           {task.dueDate && (
             <span
               className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-medium ${
-                dateInfo.tone === 'overdue'
+                dateInfo.tone === 'overdue' && !task.isCompleted
                   ? 'bg-red-50 text-[#D1453B] dark:bg-red-950/30'
-                  : dateInfo.tone === 'today'
-                  ? 'bg-green-50 text-[#058527] dark:bg-green-950/30 dark:text-[#4BB543]'
-                  : 'bg-[#F5F5F5] text-[#666666] dark:bg-[#333333] dark:text-[#AAAAAA]'
+                  : dateInfo.tone === 'today' && !task.isCompleted
+                    ? 'bg-green-50 text-[#058527] dark:bg-green-950/30 dark:text-[#4BB543]'
+                    : 'bg-[#F5F5F5] text-[#666666] dark:bg-[#333333] dark:text-[#AAAAAA]'
               }`}
             >
               <Calendar className="h-3 w-3" />
@@ -269,13 +409,16 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   onOpenDetail,
   onDeleteTask,
 }) => {
+  const { openContextMenu } = useContextMenu();
   const isShared = Boolean(project.shareRole && project.shareRole !== 'owner');
   const isReadOnly = project.shareRole === 'viewer';
   const [addingSection, setAddingSection] = useState(false);
   const [newSectionName, setNewSectionName] = useState('');
   const [addingInSection, setAddingInSection] = useState<string | null | undefined>(undefined);
+  const [addingKanbanCol, setAddingKanbanCol] = useState<KanbanStatus | null>(null);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  const [showCompleted, setShowCompleted] = useState(false);
 
   const sensors = useSensors(
     useSensor(MouseSensor, {
@@ -294,12 +437,25 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     [sections, project.id]
   );
 
-  const projectTasks = useMemo(
-    () =>
-      tasks
-        .filter((t) => !t.isCompleted && t.parentId === null && t.projectId === project.id)
-        .sort((a, b) => a.order - b.order),
+  const allTopProjectTasks = useMemo(
+    () => tasks.filter((t) => t.parentId === null && t.projectId === project.id),
     [tasks, project.id]
+  );
+
+  const activeProjectTasks = useMemo(
+    () =>
+      allTopProjectTasks
+        .filter((t) => !t.isCompleted)
+        .sort((a, b) => a.order - b.order),
+    [allTopProjectTasks]
+  );
+
+  const completedProjectTasks = useMemo(
+    () =>
+      allTopProjectTasks
+        .filter((t) => t.isCompleted)
+        .sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0)),
+    [allTopProjectTasks]
   );
 
   const tasksBySection = useMemo(() => {
@@ -307,15 +463,30 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     map.set(null, []);
     for (const s of projectSections) map.set(s.id, []);
 
-    for (const t of projectTasks) {
+    for (const t of activeProjectTasks) {
       const key = t.sectionId && map.has(t.sectionId) ? t.sectionId : null;
       map.get(key)!.push(t);
     }
     return map;
-  }, [projectTasks, projectSections]);
+  }, [activeProjectTasks, projectSections]);
+
+  const tasksByKanbanCol = useMemo(() => {
+    const map: Record<KanbanStatus, Task[]> = {
+      todo: [],
+      in_progress: [],
+      done: [],
+    };
+    for (const t of allTopProjectTasks) {
+      map[resolveTaskKanbanColumn(t)].push(t);
+    }
+    map.todo.sort((a, b) => a.order - b.order);
+    map.in_progress.sort((a, b) => a.order - b.order);
+    map.done.sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0));
+    return map;
+  }, [allTopProjectTasks]);
 
   const activeDragTask = activeDragId
-    ? projectTasks.find((t) => t.id === activeDragId) ?? null
+    ? allTopProjectTasks.find((t) => t.id === activeDragId) ?? null
     : null;
 
   const handleDragStart = (event: DragStartEvent) => {
@@ -333,7 +504,47 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     const overId = String(over.id);
     if (activeId === overId) return;
 
-    const activeTask = projectTasks.find((t) => t.id === activeId);
+    if (project.viewMode === 'board') {
+      const activeTask = allTopProjectTasks.find((t) => t.id === activeId);
+      if (!activeTask) return;
+
+      const sourceCol = resolveTaskKanbanColumn(activeTask);
+      let targetCol: KanbanStatus | undefined = parseKanbanColumnId(overId);
+      let overTask: Task | undefined;
+
+      if (!targetCol) {
+        overTask = allTopProjectTasks.find((t) => t.id === overId);
+        if (!overTask) return;
+        targetCol = resolveTaskKanbanColumn(overTask);
+      }
+
+      if (sourceCol === targetCol) {
+        const list = [...tasksByKanbanCol[sourceCol]];
+        const oldIdx = list.findIndex((t) => t.id === activeId);
+        const newIdx = overTask ? list.findIndex((t) => t.id === overId) : list.length - 1;
+        if (oldIdx === -1 || newIdx === -1 || oldIdx === newIdx) return;
+
+        const reordered = arrayMove(list, oldIdx, newIdx);
+        await reorderTasks(reordered.map((t, idx) => ({ id: t.id, order: idx })));
+      } else {
+        const targetList = tasksByKanbanCol[targetCol].filter((t) => t.id !== activeId);
+        const insertIdx = overTask
+          ? Math.max(
+              0,
+              targetList.findIndex((t) => t.id === overId)
+            )
+          : targetList.length;
+
+        await moveTaskKanban(activeId, targetCol, insertIdx);
+        const updatedTarget = [...targetList];
+        updatedTarget.splice(insertIdx, 0, activeTask);
+        await reorderTasks(updatedTarget.map((t, idx) => ({ id: t.id, order: idx })));
+      }
+      return;
+    }
+
+    // List mode section drag-and-drop
+    const activeTask = activeProjectTasks.find((t) => t.id === activeId);
     if (!activeTask) return;
 
     const sourceSecId =
@@ -345,7 +556,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     let overTask: Task | undefined;
 
     if (targetSecId === undefined) {
-      overTask = projectTasks.find((t) => t.id === overId);
+      overTask = activeProjectTasks.find((t) => t.id === overId);
       if (!overTask) return;
       targetSecId =
         overTask.sectionId && tasksBySection.has(overTask.sectionId)
@@ -395,6 +606,40 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     { id: null, title: projectSections.length > 0 ? 'Senza sezione' : 'Attività' },
     ...projectSections.map((s) => ({ id: s.id, title: s.name, section: s })),
   ];
+
+  const openSectionMenu = (section: Section, x: number, y: number) => {
+    if (isReadOnly) return;
+    openContextMenu(
+      x,
+      y,
+      [
+        {
+          type: 'action',
+          id: 'add-in-sec',
+          label: 'Aggiungi attività qui',
+          icon: <Plus className="h-3.5 w-3.5 text-[#DC4C3E]" />,
+          onSelect: () => setAddingInSection(section.id),
+        },
+        {
+          type: 'action',
+          id: 'toggle-col',
+          label: section.collapsed ? 'Espandi sezione' : 'Comprimi sezione',
+          icon: <ArrowRight className="h-3.5 w-3.5" />,
+          onSelect: () => void updateSection(section.id, { collapsed: !section.collapsed }),
+        },
+        { type: 'divider', id: 'div-sec' },
+        {
+          type: 'action',
+          id: 'del-sec',
+          label: 'Elimina sezione',
+          icon: <Trash2 className="h-3.5 w-3.5" />,
+          danger: true,
+          onSelect: () => void deleteSectionCascade(section.id),
+        },
+      ],
+      section.name
+    );
+  };
 
   return (
     <div className="flex h-full flex-col">
@@ -484,7 +729,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         </div>
       </div>
 
-      {/* Contenuto Lista o Bacheca Kanban */}
+      {/* Contenuto Lista o Bacheca Kanban 3-colonne */}
       <DndContext
         sensors={sensors}
         collisionDetection={closestCorners}
@@ -500,7 +745,14 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
               return (
                 <DroppableSectionBox key={getColumnId(col.id)} id={getColumnId(col.id)}>
                   {col.section && (
-                    <div className="group mb-1 flex items-center justify-between border-b border-[#EEEEEE] pb-1.5 dark:border-[#2F2F2F]">
+                    <div
+                      onContextMenu={(e) => {
+                        if (isReadOnly) return;
+                        e.preventDefault();
+                        openSectionMenu(col.section!, e.clientX, e.clientY);
+                      }}
+                      className="group mb-1 flex items-center justify-between border-b border-[#EEEEEE] pb-1.5 dark:border-[#2F2F2F]"
+                    >
                       <button
                         type="button"
                         onClick={() =>
@@ -542,7 +794,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           editingTaskId === task.id && !isReadOnly ? (
                             <div key={task.id} className="my-2">
                               <InlineTaskEditor
-                                projects={isShared ? [project] : projects.filter((p) => p.shareRole !== 'viewer')}
+                                projects={
+                                  isShared ? [project] : projects.filter((p) => p.shareRole !== 'viewer')
+                                }
                                 sections={sections}
                                 labels={isShared ? [] : labels}
                                 initialTask={task}
@@ -574,7 +828,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         (addingInSection === col.id ? (
                           <div className="mt-2">
                             <InlineTaskEditor
-                              projects={isShared ? [project] : projects.filter((p) => p.shareRole !== 'viewer')}
+                              projects={
+                                isShared ? [project] : projects.filter((p) => p.shareRole !== 'viewer')
+                              }
                               sections={sections}
                               labels={isShared ? [] : labels}
                               defaultProjectId={project.id}
@@ -641,35 +897,66 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                 )}
               </div>
             )}
+
+            {/* Attività completate del progetto (comprimibile in basso) */}
+            {completedProjectTasks.length > 0 && (
+              <div className="border-t border-[#EEEEEE] pt-4 dark:border-[#2F2F2F]">
+                <button
+                  type="button"
+                  onClick={() => setShowCompleted((v) => !v)}
+                  className="flex items-center gap-1.5 text-xs font-semibold text-[#666666] hover:text-[#202020] dark:text-[#AAAAAA] dark:hover:text-white"
+                >
+                  {showCompleted ? (
+                    <ChevronDown className="h-4 w-4" />
+                  ) : (
+                    <ChevronRight className="h-4 w-4" />
+                  )}
+                  <CheckCircle2 className="h-3.5 w-3.5 text-[#058527]" />
+                  <span>Attività completate ({completedProjectTasks.length})</span>
+                </button>
+
+                {showCompleted && (
+                  <div className="mt-2">
+                    {completedProjectTasks.map((task) => (
+                      <TaskItem
+                        key={task.id}
+                        task={task}
+                        project={project}
+                        labels={labels}
+                        readOnly={isReadOnly}
+                        subtaskStats={subtaskStatsByParent.get(task.id)}
+                        onToggleComplete={onToggleComplete}
+                        onOpenDetail={onOpenDetail}
+                        onDelete={onDeleteTask}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         ) : (
-          /* Modalità Bacheca Kanban */
-          <div className="flex flex-1 snap-x snap-mandatory scroll-pl-4 items-start gap-4 overflow-x-auto px-4 pb-8 sm:snap-none sm:px-8">
-            {columns.map((col) => {
-              const colTasks = tasksBySection.get(col.id) ?? [];
+          /* Modalità Bacheca Kanban a 3 colonne (To-do, In progress, Done) */
+          <div className="mx-auto flex w-full max-w-5xl flex-1 snap-x snap-mandatory scroll-pl-4 items-start gap-4 overflow-x-auto px-4 pb-8 sm:snap-none sm:px-8">
+            {KANBAN_COLUMNS.map((col) => {
+              const colTasks = tasksByKanbanCol[col.status];
               return (
                 <DroppableSectionBox
-                  key={getColumnId(col.id)}
-                  id={getColumnId(col.id)}
-                  className="flex max-h-full w-[85vw] max-w-[320px] shrink-0 snap-center flex-col rounded-2xl bg-[#F8F6F4] p-3 sm:w-[300px] sm:snap-none dark:bg-[#222222]"
+                  key={getKanbanColumnId(col.status)}
+                  id={getKanbanColumnId(col.status)}
+                  className="flex max-h-full w-[85vw] max-w-[340px] shrink-0 snap-center flex-col rounded-2xl bg-[#F8F6F4] p-3 sm:w-[310px] sm:flex-1 sm:snap-none dark:bg-[#222222]"
                 >
                   <div className="mb-2.5 flex items-center justify-between px-1">
                     <div className="flex items-center gap-2">
+                      <span
+                        className="h-2.5 w-2.5 rounded-full"
+                        style={{ backgroundColor: col.dotColor }}
+                      />
                       <h2 className="text-sm font-bold">{col.title}</h2>
                       <span className="rounded-full bg-black/5 px-2 py-0.5 text-[11px] font-medium text-[#666666] dark:bg-white/10 dark:text-[#AAAAAA]">
                         {colTasks.length}
                       </span>
                     </div>
-                    {col.section && !isReadOnly && (
-                      <button
-                        type="button"
-                        onClick={() => deleteSectionCascade(col.section!.id)}
-                        className="rounded p-1 text-[#999999] hover:text-[#D1453B]"
-                        title="Elimina sezione"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
                   </div>
 
                   <SortableContext
@@ -686,31 +973,34 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           subtaskStats={subtaskStatsByParent.get(task.id)}
                           onToggleComplete={onToggleComplete}
                           onOpenDetail={onOpenDetail}
+                          onDeleteTask={onDeleteTask}
                         />
                       ))}
                     </div>
                   </SortableContext>
 
-                  {!isReadOnly && (
+                  {!isReadOnly && col.status !== 'done' && (
                     <div className="mt-2.5">
-                      {addingInSection === col.id ? (
+                      {addingKanbanCol === col.status ? (
                         <InlineTaskEditor
-                          projects={isShared ? [project] : projects.filter((p) => p.shareRole !== 'viewer')}
+                          projects={
+                            isShared ? [project] : projects.filter((p) => p.shareRole !== 'viewer')
+                          }
                           sections={sections}
                           labels={isShared ? [] : labels}
                           defaultProjectId={project.id}
-                          defaultSectionId={col.id}
+                          defaultKanbanStatus={col.status}
                           submitLabel="Aggiungi"
                           onSubmit={async (values) => {
-                            await onCreateTask(values);
-                            setAddingInSection(undefined);
+                            await onCreateTask({ ...values, kanbanStatus: col.status });
+                            setAddingKanbanCol(null);
                           }}
-                          onCancel={() => setAddingInSection(undefined)}
+                          onCancel={() => setAddingKanbanCol(null)}
                         />
                       ) : (
                         <button
                           type="button"
-                          onClick={() => setAddingInSection(col.id)}
+                          onClick={() => setAddingKanbanCol(col.status)}
                           className="flex w-full items-center gap-1.5 rounded-xl px-2 py-2 text-xs font-medium text-[#666666] hover:bg-black/5 hover:text-[#DC4C3E] dark:text-[#AAAAAA] dark:hover:bg-white/5"
                         >
                           <Plus className="h-4 w-4 text-[#DC4C3E]" />
@@ -722,51 +1012,6 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                 </DroppableSectionBox>
               );
             })}
-
-            {/* Colonna Nuova Sezione */}
-            {!isReadOnly && (
-              <div className="w-[280px] shrink-0">
-                {addingSection ? (
-                  <form
-                    onSubmit={handleAddSection}
-                    className="rounded-2xl border border-[#E5E5E5] bg-white p-3 dark:border-[#3A3A3A] dark:bg-[#252525]"
-                  >
-                    <input
-                      type="text"
-                      autoFocus
-                      value={newSectionName}
-                      onChange={(e) => setNewSectionName(e.target.value)}
-                      placeholder="Nome della sezione"
-                      className="w-full rounded-lg border border-[#DDDDDD] bg-transparent px-2.5 py-1.5 text-sm outline-none focus:border-[#DC4C3E] dark:border-[#3A3A3A]"
-                    />
-                    <div className="mt-2 flex gap-2">
-                      <button
-                        type="submit"
-                        className="rounded-lg bg-[#DC4C3E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#C53727]"
-                      >
-                        Aggiungi sezione
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setAddingSection(false)}
-                        className="rounded-lg px-2.5 py-1.5 text-xs text-[#666666]"
-                      >
-                        Annulla
-                      </button>
-                    </div>
-                  </form>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setAddingSection(true)}
-                    className="flex w-full items-center gap-2 rounded-2xl border border-dashed border-[#DDDDDD] px-4 py-3 text-xs font-semibold text-[#666666] hover:border-[#DC4C3E] hover:text-[#DC4C3E] dark:border-[#3A3A3A] dark:text-[#AAAAAA]"
-                  >
-                    <Plus className="h-4 w-4" />
-                    Aggiungi sezione
-                  </button>
-                )}
-              </div>
-            )}
           </div>
         )}
 

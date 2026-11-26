@@ -12,6 +12,7 @@ import {
 import {
   INBOX_PROJECT_ID,
   PRIORITY_CONFIG,
+  type KanbanStatus,
   type Label,
   type Priority,
   type Project,
@@ -34,6 +35,7 @@ export interface TaskComposerValues {
   dueTime: string | null;
   recurrence: RecurrenceRule | null;
   labelIds: string[];
+  kanbanStatus?: KanbanStatus | null;
 }
 
 interface InlineTaskEditorProps {
@@ -44,6 +46,7 @@ interface InlineTaskEditorProps {
   defaultProjectId?: string;
   defaultSectionId?: string | null;
   defaultDueDate?: string | null;
+  defaultKanbanStatus?: KanbanStatus | null;
   enableNlp?: boolean;
   submitLabel?: string;
   autoFocus?: boolean;
@@ -59,6 +62,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
   defaultProjectId = INBOX_PROJECT_ID,
   defaultSectionId = null,
   defaultDueDate = null,
+  defaultKanbanStatus,
   enableNlp = true,
   submitLabel = 'Aggiungi attività',
   autoFocus = true,
@@ -161,6 +165,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
         dueTime: effectiveDueTime,
         recurrence: effectiveRecurrence,
         labelIds: effectiveLabelIds,
+        kanbanStatus: defaultKanbanStatus,
       });
     } finally {
       setSaving(false);

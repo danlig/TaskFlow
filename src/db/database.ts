@@ -2,6 +2,7 @@ import Dexie, { type Table } from 'dexie';
 import {
   INBOX_PROJECT_ID,
   type AppSettings,
+  type KanbanStatus,
   type Label,
   type Priority,
   type Project,
@@ -151,6 +152,8 @@ export interface CreateTaskInput {
   dueTime?: string | null;
   recurrence?: RecurrenceRule | null;
   labelIds?: string[];
+  kanbanStatus?: KanbanStatus | null;
+  estimatedMinutes?: number | null;
   isSample?: boolean;
 }
 
@@ -178,9 +181,11 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
     dueTime: input.dueTime ?? null,
     recurrence: input.recurrence ?? null,
     labelIds: shareInfo.projectOwnerId ? [] : (input.labelIds ?? []),
-    isCompleted: false,
-    completedAt: null,
+    isCompleted: input.kanbanStatus === 'done',
+    completedAt: input.kanbanStatus === 'done' ? now : null,
     order: maxOrder + 1,
+    kanbanStatus: input.kanbanStatus ?? 'todo',
+    estimatedMinutes: input.estimatedMinutes ?? null,
     notifiedAt: null,
     createdAt: now,
     updatedAt: now,
@@ -306,6 +311,7 @@ export async function toggleTaskCompletion(id: string): Promise<ToggleCompletion
       await db.tasks.update(id, {
         isCompleted: true,
         completedAt: now,
+        kanbanStatus: 'done',
         updatedAt: now,
         isSample: false,
       });
@@ -321,6 +327,7 @@ export async function toggleTaskCompletion(id: string): Promise<ToggleCompletion
           dueDate: nextDueDate,
           isCompleted: false,
           completedAt: null,
+          kanbanStatus: 'todo',
           notifiedAt: null,
           createdAt: now + 1,
           updatedAt: now + 1,
@@ -339,6 +346,7 @@ export async function toggleTaskCompletion(id: string): Promise<ToggleCompletion
       await db.tasks.update(id, {
         isCompleted: false,
         completedAt: null,
+        kanbanStatus: 'todo',
         updatedAt: now,
         isSample: false,
       });
@@ -347,6 +355,71 @@ export async function toggleTaskCompletion(id: string): Promise<ToggleCompletion
     notifyLocalMutation();
     return { previousTask };
   }
+}
+
+export async function duplicateTask(id: string): Promise<Task | null> {
+  const source = await db.tasks.get(id);
+  if (!source) return null;
+  const shareInfo = await getProjectShareInfo(source.projectId);
+  if (shareInfo.readOnly) return null;
+
+  const now = Date.now();
+  const existing = await db.tasks.where('projectId').equals(source.projectId).toArray();
+  const maxOrder = existing.reduce((max, t) => Math.max(max, t.order), -1);
+
+  const copy: Task = {
+    ...source,
+    id: createId(),
+    title: `${source.title} (copia)`,
+    projectOwnerId: shareInfo.projectOwnerId,
+    isCompleted: false,
+    completedAt: null,
+    kanbanStatus: source.isCompleted ? 'todo' : (source.kanbanStatus ?? 'todo'),
+    notifiedAt: null,
+    order: maxOrder + 1,
+    createdAt: now,
+    updatedAt: now,
+    isSample: false,
+  };
+
+  await db.transaction('rw', db.tasks, db.syncOutbox, async () => {
+    await db.tasks.add(copy);
+    await recordOutbox('task', copy.id, 'upsert', now, copy.projectOwnerId);
+  });
+  notifyLocalMutation();
+  return copy;
+}
+
+export async function moveTaskKanban(
+  id: string,
+  targetColumn: KanbanStatus,
+  order?: number
+): Promise<void> {
+  const now = Date.now();
+  await db.transaction('rw', db.projects, db.tasks, db.syncOutbox, async () => {
+    const existing = await db.tasks.get(id);
+    if (!existing) return;
+    const shareInfo = await getProjectShareInfo(existing.projectId);
+    if (shareInfo.readOnly) return;
+
+    const isDone = targetColumn === 'done';
+    const patch: Partial<Task> = {
+      kanbanStatus: targetColumn,
+      isCompleted: isDone,
+      completedAt: isDone ? (existing.completedAt ?? now) : null,
+      updatedAt: now,
+      isSample: false,
+    };
+    if (order !== undefined) {
+      patch.order = order;
+    }
+
+    const count = await db.tasks.update(id, patch);
+    if (count > 0) {
+      await recordOutbox('task', id, 'upsert', now, existing.projectOwnerId ?? shareInfo.projectOwnerId);
+    }
+  });
+  notifyLocalMutation();
 }
 
 export async function undoToggleCompletion(result: ToggleCompletionResult): Promise<void> {

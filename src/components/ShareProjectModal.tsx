@@ -186,6 +186,49 @@ export const ShareProjectModal: React.FC<ShareProjectModalProps> = ({
     }
   };
 
+  const handleDeletePublicLink = async () => {
+    setBusy(true);
+    try {
+      await api.deleteProjectPublicLink(project.id);
+      setPublicLink(null);
+      showToast({ message: 'Link pubblico rimosso definitivamente' });
+    } catch (err) {
+      showToast({
+        message: err instanceof Error ? err.message : 'Errore nella rimozione del link',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleMakePrivate = async () => {
+    if (
+      !window.confirm(
+        `Rendere "${project.name}" completamente privato? Tutti i collaboratori, gli inviti e il link pubblico verranno rimossi.`
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.makeProjectPrivate(project.id);
+      setCollaborators([]);
+      setInvites([]);
+      setPublicLink(null);
+      onSharesChanged();
+      showToast({ message: `"${project.name}" ora è privato` });
+    } catch (err) {
+      showToast({
+        message: err instanceof Error ? err.message : 'Errore nel rendere privato il progetto',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const hasAnySharing =
+    collaborators.length > 0 || invites.length > 0 || Boolean(publicLink);
+
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const publicUrl = publicLink ? `${origin}/?share=${encodeURIComponent(publicLink.token)}` : '';
 
@@ -427,18 +470,64 @@ export const ShareProjectModal: React.FC<ShareProjectModalProps> = ({
                     Copia
                   </button>
                 </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleTogglePublicLink(true, true)}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#666666] hover:text-[#DC4C3E] dark:text-[#AAAAAA]"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    Rigenera link (invalida il precedente)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleDeletePublicLink()}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#D1453B] hover:underline dark:text-[#FF7A6E]"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Rimuovi link
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {publicLink && !publicLink.enabled && (
+              <div className="flex justify-end">
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void handleTogglePublicLink(true, true)}
-                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#666666] hover:text-[#DC4C3E] dark:text-[#AAAAAA]"
+                  onClick={() => void handleDeletePublicLink()}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#D1453B] hover:underline dark:text-[#FF7A6E]"
                 >
-                  <RefreshCw className="h-3 w-3" />
-                  Rigenera link (invalida il precedente)
+                  <Trash2 className="h-3 w-3" />
+                  Rimuovi link salvato
                 </button>
               </div>
             )}
           </div>
+
+          {hasAnySharing && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#D1453B]/30 bg-[#D1453B]/5 p-3.5">
+              <div>
+                <div className="text-xs font-semibold text-[#D1453B] dark:text-[#FF7A6E]">
+                  Rendi progetto privato
+                </div>
+                <div className="text-[11px] text-[#666666] dark:text-[#AAAAAA]">
+                  Rimuove subito tutti i collaboratori, i codici invito e il link pubblico.
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleMakePrivate()}
+                className="rounded-xl bg-[#D1453B] px-3 py-2 text-xs font-semibold text-white hover:bg-[#B8372E] disabled:opacity-50"
+              >
+                Rendi privato
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </BottomSheet>

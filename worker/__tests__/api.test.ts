@@ -903,6 +903,17 @@ describe('TaskFlow Worker API', () => {
     });
     expect((await apiReq(env, `/api/public/projects/${token2}`)).status).toBe(404);
 
+    // Delete public link completely
+    const delPub = await apiReq(env, '/api/projects/proj-shared/public-link', {
+      method: 'DELETE',
+      cookie: cookieA,
+    });
+    expect(delPub.status).toBe(200);
+    const sharesAfterDelPub = (await (
+      await apiReq(env, '/api/projects/proj-shared/shares', { cookie: cookieA })
+    ).json()) as { publicLink: unknown };
+    expect(sharesAfterDelPub.publicLink).toBeNull();
+
     // Carol leaves project -> no longer sees it
     await apiReq(env, '/api/projects/proj-shared/leave', {
       method: 'POST',
@@ -913,5 +924,81 @@ describe('TaskFlow Worker API', () => {
       shared: { projects: unknown[] };
     };
     expect(pullCarolAfterLeave.shared.projects).toHaveLength(0);
+
+    // Alice makes proj-shared completely private -> removes Bob too
+    await apiReq(env, '/api/projects/proj-shared/invites', {
+      method: 'POST',
+      cookie: cookieA,
+      body: { role: 'viewer' },
+    });
+    const makePriv = await apiReq(env, '/api/projects/proj-shared/make-private', {
+      method: 'POST',
+      cookie: cookieA,
+    });
+    expect(makePriv.status).toBe(200);
+
+    const sharesAfterPriv = (await (
+      await apiReq(env, '/api/projects/proj-shared/shares', { cookie: cookieA })
+    ).json()) as { collaborators: unknown[]; invites: unknown[]; publicLink: unknown };
+    expect(sharesAfterPriv.collaborators).toHaveLength(0);
+    expect(sharesAfterPriv.invites).toHaveLength(0);
+    expect(sharesAfterPriv.publicLink).toBeNull();
+
+    const pullBobAfterPriv = (await (await apiReq(env, '/api/sync?since=0', { cookie: cookieB })).json()) as {
+      shared: { projects: unknown[] };
+    };
+    expect(pullBobAfterPriv.shared.projects).toHaveLength(0);
+  });
+
+  it('auto-migrates kanban_status and estimated_minutes on an older D1 schema and syncs them', async () => {
+    const { env: oldEnv, sqlite } = createTestEnv(false);
+    sqlite.exec(readFileSync(resolve(__dirname, '../../migrations/0001_init.sql'), 'utf-8'));
+
+    const reg = await apiReq(oldEnv, '/api/auth/register', {
+      method: 'POST',
+      body: { username: 'migrator', password: 'StrongPassword123!' },
+    });
+    const cookie = extractCookieValue(reg.headers.get('Set-Cookie'));
+    const now = Date.now();
+
+    const pushRes = await apiReq(oldEnv, '/api/sync/push', {
+      method: 'POST',
+      cookie,
+      body: {
+        items: [
+          {
+            entityType: 'task',
+            id: 't-kanban',
+            updatedAt: now,
+            data: {
+              title: 'Kanban + Timeblock task',
+              description: '',
+              projectId: 'inbox',
+              sectionId: null,
+              parentId: null,
+              priority: 2,
+              dueDate: '2026-11-26',
+              dueTime: '10:00',
+              recurrence: null,
+              labelIds: [],
+              isCompleted: false,
+              completedAt: null,
+              order: 0,
+              kanbanStatus: 'in_progress',
+              estimatedMinutes: 45,
+              createdAt: now,
+            },
+          },
+        ],
+      },
+    });
+    expect(pushRes.status).toBe(200);
+
+    const pullRes = (await (await apiReq(oldEnv, '/api/sync?since=0', { cookie })).json()) as {
+      tasks: Array<{ id: string; kanbanStatus: string; estimatedMinutes: number }>;
+    };
+    expect(pullRes.tasks).toHaveLength(1);
+    expect(pullRes.tasks[0].kanbanStatus).toBe('in_progress');
+    expect(pullRes.tasks[0].estimatedMinutes).toBe(45);
   });
 });

@@ -108,7 +108,7 @@ export async function handleSharesRoute(
       ).bind(linkRow.project_owner_id, linkRow.project_id),
       env.DB.prepare(
         `SELECT id, title, description, project_id, section_id, parent_id, priority, due_date, due_time,
-                recurrence_json, is_completed, completed_at, sort_order, created_at
+                recurrence_json, is_completed, completed_at, sort_order, kanban_status, estimated_minutes, created_at
          FROM user_tasks
          WHERE user_id = ? AND project_id = ? AND deleted_at IS NULL
          ORDER BY sort_order ASC`
@@ -145,6 +145,8 @@ export async function handleSharesRoute(
       is_completed: number;
       completed_at: number | null;
       sort_order: number;
+      kanban_status: 'todo' | 'in_progress' | 'done' | null;
+      estimated_minutes: number | null;
       created_at: number;
     }>).map((r) => {
       let recurrence = null;
@@ -170,6 +172,8 @@ export async function handleSharesRoute(
         isCompleted: Boolean(r.is_completed),
         completedAt: r.completed_at,
         order: r.sort_order,
+        kanbanStatus: r.kanban_status ?? null,
+        estimatedMinutes: r.estimated_minutes ?? null,
         notifiedAt: null,
         createdAt: r.created_at,
       };
@@ -633,6 +637,51 @@ export async function handleSharesRoute(
       }),
       auth.refreshedCookie
     );
+  }
+
+  if (publicLinkMatch && request.method === 'DELETE') {
+    const projectId = decodeURIComponent(publicLinkMatch[1]);
+    const owned = await assertOwnedProject(env, auth.user.id, projectId);
+    if (!owned) {
+      return withRefreshedCookie(
+        jsonResponse({ error: 'Progetto non trovato.' }, { status: 404 }),
+        auth.refreshedCookie
+      );
+    }
+
+    await env.DB.prepare(
+      `DELETE FROM project_public_links WHERE project_owner_id = ? AND project_id = ?`
+    )
+      .bind(auth.user.id, projectId)
+      .run();
+
+    return withRefreshedCookie(jsonResponse({ ok: true }), auth.refreshedCookie);
+  }
+
+  const makePrivateMatch = pathname.match(/^\/api\/projects\/([^/]+)\/make-private$/);
+  if (makePrivateMatch && request.method === 'POST') {
+    const projectId = decodeURIComponent(makePrivateMatch[1]);
+    const owned = await assertOwnedProject(env, auth.user.id, projectId);
+    if (!owned) {
+      return withRefreshedCookie(
+        jsonResponse({ error: 'Progetto non trovato.' }, { status: 404 }),
+        auth.refreshedCookie
+      );
+    }
+
+    await env.DB.batch([
+      env.DB.prepare(
+        `DELETE FROM project_shares WHERE project_owner_id = ? AND project_id = ?`
+      ).bind(auth.user.id, projectId),
+      env.DB.prepare(
+        `DELETE FROM project_invites WHERE project_owner_id = ? AND project_id = ?`
+      ).bind(auth.user.id, projectId),
+      env.DB.prepare(
+        `DELETE FROM project_public_links WHERE project_owner_id = ? AND project_id = ?`
+      ).bind(auth.user.id, projectId),
+    ]);
+
+    return withRefreshedCookie(jsonResponse({ ok: true }), auth.refreshedCookie);
   }
 
   return null;
