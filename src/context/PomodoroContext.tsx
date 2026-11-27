@@ -316,7 +316,10 @@ export const PomodoroProvider: React.FC<{ children: React.ReactNode }> = ({ chil
                 ? 'Ottimo lavoro! Fai una pausa lunga.'
                 : 'Ottimo lavoro! Fai una pausa breve.',
             icon: '/pwa-192x192.png',
+            badge: '/pwa-192x192.png',
             tag: 'taskflow-pomodoro',
+            renotify: true,
+            data: { url: '/?action=pomodoro' },
           });
         }
       } else {
@@ -330,7 +333,10 @@ export const PomodoroProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           void showLocalNotification('Pausa terminata · TaskFlow', {
             body: 'Pronto per una nuova sessione di focus.',
             icon: '/pwa-192x192.png',
+            badge: '/pwa-192x192.png',
             tag: 'taskflow-pomodoro',
+            renotify: true,
+            data: { url: '/?action=pomodoro' },
           });
         }
       }

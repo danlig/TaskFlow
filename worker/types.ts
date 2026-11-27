@@ -3,6 +3,9 @@ import type { D1Database, Fetcher } from '@cloudflare/workers-types';
 export interface Env {
   DB: D1Database;
   ASSETS: Fetcher;
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_JWK?: string;
+  VAPID_SUBJECT?: string;
 }
 
 export type UserRole = 'admin' | 'user';

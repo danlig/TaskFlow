@@ -429,4 +429,34 @@ export const api = {
       method: 'POST',
     });
   },
+
+  getVapidPublicKey(): Promise<{ publicKey: string }> {
+    return apiFetch('/api/push/vapid-public-key', {
+      skipUnauthorizedCallback: true,
+    });
+  },
+
+  subscribePush(payload: {
+    endpoint: string;
+    keys: { p256dh: string; auth: string };
+    timezone: string;
+  }): Promise<{ ok: true }> {
+    return apiFetch('/api/push/subscribe', {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  unsubscribePush(endpoint: string): Promise<{ ok: true }> {
+    return apiFetch('/api/push/subscribe', {
+      method: 'DELETE',
+      body: { endpoint },
+    });
+  },
+
+  sendTestPush(): Promise<{ sent: number; failed: number; removed: number }> {
+    return apiFetch('/api/push/test', {
+      method: 'POST',
+    });
+  },
 };

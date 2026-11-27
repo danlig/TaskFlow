@@ -156,27 +156,63 @@ const MainShell: React.FC = () => {
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  const applyNavigationUrl = useCallback(
+    (rawUrl: string) => {
+      if (typeof window === 'undefined') return;
+      try {
+        const url = new URL(rawUrl, window.location.origin);
+        const action = url.searchParams.get('action');
+        const viewParam = url.searchParams.get('view');
+        if (!action && !viewParam) return;
+
+        if (
+          viewParam === 'today' ||
+          viewParam === 'inbox' ||
+          viewParam === 'upcoming' ||
+          viewParam === 'habits' ||
+          viewParam === 'calendar'
+        ) {
+          setActiveView({ type: viewParam });
+        }
+        if (action === 'quick-add') {
+          setQuickAddOpen(true);
+        } else if (action === 'pomodoro') {
+          setPomodoroOpen(true);
+        }
+
+        const current = new URL(window.location.href);
+        current.searchParams.delete('action');
+        current.searchParams.delete('view');
+        window.history.replaceState({}, '', current.pathname + current.search + current.hash);
+      } catch {
+        // Ignore malformed navigation URLs
+      }
+    },
+    [setPomodoroOpen]
+  );
+
   // Handle PWA shortcut query parameters (?action=quick-add|pomodoro, ?view=...)
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const url = new URL(window.location.href);
-    const action = url.searchParams.get('action');
-    const viewParam = url.searchParams.get('view');
-    if (!action && !viewParam) return;
+    applyNavigationUrl(window.location.href);
+  }, [applyNavigationUrl]);
 
-    if (viewParam === 'today' || viewParam === 'inbox' || viewParam === 'upcoming' || viewParam === 'habits' || viewParam === 'calendar') {
-      setActiveView({ type: viewParam });
-    }
-    if (action === 'quick-add') {
-      setQuickAddOpen(true);
-    } else if (action === 'pomodoro') {
-      setPomodoroOpen(true);
-    }
-
-    url.searchParams.delete('action');
-    url.searchParams.delete('view');
-    window.history.replaceState({}, '', url.pathname + url.search + url.hash);
-  }, [setPomodoroOpen]);
+  // Handle notificationclick navigation messages from the Service Worker
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onMessage = (event: MessageEvent) => {
+      if (
+        event.data &&
+        typeof event.data === 'object' &&
+        (event.data as { type?: string }).type === 'TASKFLOW_NAVIGATE' &&
+        typeof (event.data as { url?: unknown }).url === 'string'
+      ) {
+        applyNavigationUrl((event.data as { url: string }).url);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, [applyNavigationUrl]);
 
   useEffect(() => {
     setHabitAutoLogHandler((habit, date, note) => {

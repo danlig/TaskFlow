@@ -1,11 +1,23 @@
 import React, { useRef, useState } from 'react';
 import { Bell, Cloud, Download, Monitor, Moon, RotateCcw, Shield, Sun, Upload, Volume2, VolumeX, X } from 'lucide-react';
+import { api } from '../api/client';
 import { useAuthSync } from '../context/AuthSyncContext';
 import { exportDatabaseToJson, importDatabaseFromJson } from '../db/backup';
 import { updateSettings } from '../db/database';
 import { seedSampleData } from '../db/seed';
 import type { AppSettings } from '../types/todo';
 import { useToast } from '../context/ToastContext';
+import {
+  getLocalTimezone,
+  getNotificationPermission,
+  isIosDevice,
+  isNotificationSupported,
+  isPushSupported,
+  isStandalonePwa,
+  showLocalNotification,
+  subscribeToWebPush,
+  unsubscribeFromWebPush,
+} from '../utils/notifications';
 import { playTaskCompleteSound, setSoundEnabledCache, unlockAudio } from '../utils/soundEffects';
 import { BottomSheet } from './BottomSheet';
 
@@ -28,12 +40,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const { user, syncStatus, pendingAdminCount } = useAuthSync();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [importing, setImporting] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [testingNotification, setTestingNotification] = useState(false);
 
   if (!isOpen) return null;
 
   const currentTheme = settings?.theme ?? 'system';
   const notificationsEnabled = Boolean(settings?.notificationsEnabled);
   const soundEnabled = settings?.soundEnabled !== false;
+  const iosDevice = isIosDevice();
+  const standalonePwa = isStandalonePwa();
+  const notifSupported = isNotificationSupported();
+  const pushSupported = isPushSupported();
+  const permission = getNotificationPermission();
+  const iosNeedsHomeScreen = iosDevice && !standalonePwa;
+  const notificationsActive = notificationsEnabled && permission === 'granted';
 
   const handleToggleSound = async () => {
     const next = !soundEnabled;
@@ -49,14 +70,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const handleToggleNotifications = async () => {
+    if (pushBusy) return;
     if (notificationsEnabled) {
-      await updateSettings({ notificationsEnabled: false });
-      showToast({ message: 'Notifiche promemoria disattivate' });
+      setPushBusy(true);
+      try {
+        await updateSettings({ notificationsEnabled: false });
+        if (pushSupported) {
+          const endpoint = await unsubscribeFromWebPush();
+          if (endpoint && user) {
+            await api.unsubscribePush(endpoint).catch(() => {});
+          }
+        }
+        showToast({ message: 'Notifiche promemoria disattivate' });
+      } finally {
+        setPushBusy(false);
+      }
       return;
     }
 
-    if (typeof Notification === 'undefined') {
-      showToast({ message: 'Le notifiche browser non sono supportate in questo contesto' });
+    if (iosNeedsHomeScreen) {
+      showToast({
+        message: 'Su iPhone/iPad aggiungi prima TaskFlow alla schermata Home (Condividi → Aggiungi a schermata Home).',
+      });
+      return;
+    }
+
+    if (!notifSupported) {
+      showToast({ message: 'Le notifiche non sono supportate in questo browser o contesto' });
       return;
     }
 
@@ -65,11 +105,75 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       perm = await Notification.requestPermission();
     }
 
-    if (perm === 'granted') {
+    if (perm !== 'granted') {
+      showToast({
+        message: 'Permesso notifiche negato: riabilitalo dalle impostazioni del browser o del dispositivo',
+      });
+      return;
+    }
+
+    setPushBusy(true);
+    try {
       await updateSettings({ notificationsEnabled: true });
-      showToast({ message: 'Notifiche locali attivate per le attività con orario' });
-    } else {
-      showToast({ message: 'Permesso notifiche negato dal browser' });
+      let pushSubscribed = false;
+      if (user && pushSupported) {
+        try {
+          const { publicKey } = await api.getVapidPublicKey();
+          const sub = await subscribeToWebPush(publicKey);
+          if (sub) {
+            await api.subscribePush({
+              endpoint: sub.endpoint,
+              keys: sub.keys,
+              timezone: getLocalTimezone(),
+            });
+            pushSubscribed = true;
+          }
+        } catch {
+          // Local notifications still work even if offline or push server is unreachable
+        }
+      }
+
+      showToast({
+        message: pushSubscribed
+          ? 'Notifiche push PWA attivate (anche in background)'
+          : user
+            ? 'Notifiche locali attivate per attività e abitudini'
+            : 'Notifiche locali attivate (accedi per riceverle anche a app chiusa)',
+      });
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleTestNotification = async () => {
+    if (testingNotification) return;
+    setTestingNotification(true);
+    try {
+      if (user && pushSupported && permission === 'granted') {
+        try {
+          const res = await api.sendTestPush();
+          if (res.sent > 0) {
+            showToast({ message: 'Notifica push di test inviata al dispositivo!' });
+            return;
+          }
+        } catch {
+          // Fallback to local Service Worker notification
+        }
+      }
+
+      const shown = await showLocalNotification('Notifica di test · TaskFlow', {
+        body: 'Le notifiche PWA funzionano correttamente su questo dispositivo.',
+        tag: 'taskflow-test',
+        renotify: true,
+        data: { url: '/?view=today' },
+      });
+      showToast({
+        message: shown
+          ? 'Notifica locale di test inviata!'
+          : 'Impossibile mostrare la notifica su questo dispositivo',
+      });
+    } finally {
+      setTestingNotification(false);
     }
   };
 
@@ -201,27 +305,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           {/* Notifiche */}
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-[#EEEEEE] p-3.5 dark:border-[#333333]">
-            <div className="flex items-start gap-3">
-              <Bell className="mt-0.5 h-4 w-4 shrink-0 text-[#DC4C3E]" />
-              <div>
-                <div className="text-xs font-semibold">Promemoria Web Notifications</div>
-                <div className="text-[11px] text-[#777777] dark:text-[#999999]">
-                  Invia una notifica locale quando scade un’attività con orario impostato.
+          <div className="rounded-xl border border-[#EEEEEE] p-3.5 dark:border-[#333333]">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <Bell className="mt-0.5 h-4 w-4 shrink-0 text-[#DC4C3E]" />
+                <div>
+                  <div className="text-xs font-semibold">Promemoria & Notifiche PWA</div>
+                  <div className="text-[11px] text-[#777777] dark:text-[#999999]">
+                    {notificationsActive
+                      ? user && pushSupported
+                        ? 'Notifiche push in background attive per attività con orario e abitudini (anche ad app chiusa).'
+                        : 'Notifiche locali attive ad app aperta. Accedi per riceverle anche in background.'
+                      : 'Invia notifiche per attività con orario, abitudini e timer Pomodoro.'}
+                  </div>
                 </div>
               </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {notificationsActive && (
+                  <button
+                    type="button"
+                    disabled={testingNotification}
+                    onClick={handleTestNotification}
+                    className="rounded-lg border border-[#E0E0E0] px-2.5 py-2 text-xs font-medium text-[#555555] hover:bg-[#F5F5F5] disabled:opacity-50 sm:py-1.5 dark:border-[#3A3A3A] dark:text-[#CCCCCC] dark:hover:bg-[#303030]"
+                  >
+                    {testingNotification ? '...' : 'Test'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={pushBusy}
+                  onClick={handleToggleNotifications}
+                  className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-50 sm:py-1.5 ${
+                    notificationsActive
+                      ? 'bg-[#058527]/15 text-[#058527] dark:text-[#4BB543]'
+                      : 'bg-[#F3F3F3] text-[#444444] hover:bg-[#E7E7E7] dark:bg-[#333333] dark:text-[#CCCCCC]'
+                  }`}
+                >
+                  {notificationsActive ? 'Attive' : 'Attiva'}
+                </button>
+              </div>
             </div>
-            <button
-              type="button"
-              onClick={handleToggleNotifications}
-              className={`shrink-0 rounded-lg px-3 py-2 text-xs font-semibold transition-colors sm:py-1.5 ${
-                notificationsEnabled
-                  ? 'bg-[#058527]/15 text-[#058527] dark:text-[#4BB543]'
-                  : 'bg-[#F3F3F3] text-[#444444] hover:bg-[#E7E7E7] dark:bg-[#333333] dark:text-[#CCCCCC]'
-              }`}
-            >
-              {notificationsEnabled ? 'Attive' : 'Attiva'}
-            </button>
+            {iosNeedsHomeScreen && (
+              <div className="mt-2.5 rounded-lg bg-[#FFF7ED] px-2.5 py-2 text-[11px] text-[#9A3412] dark:bg-[#431407]/40 dark:text-[#FDBA74]">
+                Su iOS/iPadOS le notifiche PWA richiedono l’installazione: tocca <strong>Condividi</strong> →{' '}
+                <strong>Aggiungi a schermata Home</strong> e apri l’app da lì.
+              </div>
+            )}
+            {permission === 'denied' && !iosNeedsHomeScreen && (
+              <div className="mt-2.5 rounded-lg bg-[#FEF2F2] px-2.5 py-2 text-[11px] text-[#B91C1C] dark:bg-[#450A0A]/40 dark:text-[#FCA5A5]">
+                Permesso notifiche bloccato dal browser: riabilitalo nelle impostazioni del sito o del dispositivo.
+              </div>
+            )}
           </div>
 
           {/* Suoni ed effetti */}

@@ -1,5 +1,8 @@
+import type { ExecutionContext, ScheduledController } from '@cloudflare/workers-types';
+import { runScheduledPushNotifications } from './pushScheduler.ts';
 import { handleAdminRoute } from './routes/admin.ts';
 import { handleAuthRoute } from './routes/auth.ts';
+import { handlePushRoute } from './routes/push.ts';
 import { handleSharesRoute } from './routes/shares.ts';
 import { handleSyncRoute } from './routes/sync.ts';
 import { ensureDatabaseSchema } from './schema.ts';
@@ -20,6 +23,9 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
 
     const authRes = await handleAuthRoute(request, env, pathname);
     if (authRes) return authRes;
+
+    const pushRes = await handlePushRoute(request, env, pathname);
+    if (pushRes) return pushRes;
 
     const sharesRes = await handleSharesRoute(request, env, pathname);
     if (sharesRes) return sharesRes;
@@ -44,5 +50,12 @@ export default {
       return handleApiRequest(request, env);
     }
     return env.ASSETS.fetch(request);
+  },
+  async scheduled(
+    _controller: ScheduledController,
+    env: Env,
+    ctx: ExecutionContext
+  ): Promise<void> {
+    ctx.waitUntil(runScheduledPushNotifications(env));
   },
 };
