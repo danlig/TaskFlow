@@ -81,6 +81,7 @@ import { PublicProjectView } from './components/PublicProjectView';
 import { QuickAddModal } from './components/QuickAddModal';
 import { SearchModal } from './components/SearchModal';
 import { SettingsModal } from './components/SettingsModal';
+import { ShortcutsModal } from './components/ShortcutsModal';
 import { ShareFolderModal } from './components/ShareFolderModal';
 import { ShareProjectModal } from './components/ShareProjectModal';
 import { Sidebar } from './components/Sidebar';
@@ -126,6 +127,7 @@ const MainShell: React.FC = () => {
   const [searchOpen, setSearchOpen] = useState(false);
   const [modeSwitcherOpen, setModeSwitcherOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
   const [joinProjectOpen, setJoinProjectOpen] = useState(false);
@@ -430,6 +432,10 @@ const MainShell: React.FC = () => {
       setSettingsOpen(false);
       return;
     }
+    if (helpOpen) {
+      setHelpOpen(false);
+      return;
+    }
     if (detailTaskId) {
       if (taskDetailHistory.length > 0) {
         const prevTaskId = taskDetailHistory[taskDetailHistory.length - 1];
@@ -510,6 +516,7 @@ const MainShell: React.FC = () => {
     selectedProjectIds.size,
     setPomodoroOpen,
     settingsOpen,
+    helpOpen,
     shareFolderId,
     shareProjectId,
     sidebarOpen,
@@ -531,6 +538,7 @@ const MainShell: React.FC = () => {
     (folderModalOpen ? 1 : 0) +
     (accountOpen && !user?.mustChangePassword ? 1 : 0) +
     (settingsOpen ? 1 : 0) +
+    (helpOpen ? 1 : 0) +
     (detailTaskId ? 1 + taskDetailHistory.length : 0) +
     (detailHabitId ? 1 : 0) +
     (pomodoroOpen ? 1 : 0) +
@@ -553,6 +561,7 @@ const MainShell: React.FC = () => {
     onQuickAdd: openQuickAddDefault,
     onSearch: () => setSearchOpen(true),
     onModeSwitcher: () => setModeSwitcherOpen(true),
+    onHelp: () => setHelpOpen((prev) => !prev),
     onEscape: handleEscape,
   });
 
@@ -995,6 +1004,7 @@ const MainShell: React.FC = () => {
         onOpenQuickAdd={openQuickAddDefault}
         onOpenSearch={() => setSearchOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenHelp={() => setHelpOpen(true)}
         onOpenAccount={() => setAccountOpen(true)}
         onOpenAdmin={() => setAdminOpen(true)}
         onCreateProject={() => {
@@ -1316,6 +1326,11 @@ const MainShell: React.FC = () => {
         onClose={() => setSettingsOpen(false)}
         onOpenAccount={() => setAccountOpen(true)}
         onOpenAdmin={() => setAdminOpen(true)}
+      />
+
+      <ShortcutsModal
+        isOpen={helpOpen}
+        onClose={() => setHelpOpen(false)}
       />
 
       <AccountModal

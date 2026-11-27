@@ -29,6 +29,7 @@ import {
   PlusCircle,
   RefreshCw,
   Search,
+  HelpCircle,
   Settings,
   Shield,
   Sparkles,
@@ -109,6 +110,7 @@ interface SidebarProps {
   onOpenQuickAdd: () => void;
   onOpenSearch: () => void;
   onOpenSettings: () => void;
+  onOpenHelp: () => void;
   onOpenAccount: () => void;
   onOpenAdmin: () => void;
   onCreateProject: () => void;
@@ -164,6 +166,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onOpenQuickAdd,
   onOpenSearch,
   onOpenSettings,
+  onOpenHelp,
   onOpenAccount,
   onOpenAdmin,
   onCreateProject,
@@ -495,6 +498,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className="rounded-lg p-2 text-[#666666] hover:bg-[#EFECE7] md:p-1.5 dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
             >
               {theme === 'dark' ? <Moon className="h-4.5 w-4.5 md:h-4 md:w-4" /> : <Sun className="h-4.5 w-4.5 md:h-4 md:w-4" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => runActionAndCloseMobile(onOpenHelp)}
+              title="Guida scorciatoie (?)"
+              aria-label="Guida scorciatoie"
+              className="rounded-lg p-2 text-[#666666] hover:bg-[#EFECE7] md:p-1.5 dark:text-[#AAAAAA] dark:hover:bg-[#333333]"
+            >
+              <HelpCircle className="h-4.5 w-4.5 md:h-4 md:w-4" />
             </button>
             <button
               type="button"

@@ -4,6 +4,7 @@ interface ShortcutHandlers {
   onQuickAdd: () => void;
   onSearch: () => void;
   onModeSwitcher: () => void;
+  onHelp?: () => void;
   onEscape: () => void;
 }
 
@@ -17,6 +18,7 @@ export function useKeyboardShortcuts({
   onQuickAdd,
   onSearch,
   onModeSwitcher,
+  onHelp,
   onEscape,
 }: ShortcutHandlers) {
   useEffect(() => {
@@ -42,6 +44,12 @@ export function useKeyboardShortcuts({
         return;
       }
 
+      if (e.key === '?') {
+        e.preventDefault();
+        onHelp?.();
+        return;
+      }
+
       if (e.key.toLowerCase() === 'q') {
         e.preventDefault();
         onQuickAdd();
@@ -50,5 +58,5 @@ export function useKeyboardShortcuts({
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onQuickAdd, onSearch, onModeSwitcher, onEscape]);
+  }, [onQuickAdd, onSearch, onModeSwitcher, onHelp, onEscape]);
 }
