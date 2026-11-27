@@ -74,6 +74,34 @@ describe('parseTaskInput (NLP Italiano)', () => {
     expect(parseTaskInput('Spesa dopodomani', projects, labels, refDate).dueDate).toBe('2026-11-27');
     expect(parseTaskInput('Pulizie weekend', projects, labels, refDate).dueDate).toBe('2026-11-28');
   });
+
+  it('assegna il task a un membro del progetto tramite @username', () => {
+    const sharedProjects: Project[] = [
+      ...projects,
+      {
+        id: 'p-team',
+        name: 'TeamApp',
+        color: '#246FE0',
+        isFavorite: false,
+        isInbox: false,
+        viewMode: 'list',
+        order: 3,
+        createdAt: 0,
+        sharedCount: 1,
+        members: [
+          { userId: 'u1', username: 'daniele', role: 'owner' },
+          { userId: 'u2', username: 'mario', role: 'editor' },
+        ],
+      },
+    ];
+
+    const res = parseTaskInput('Deploy backend #TeamApp @mario @veloce', sharedProjects, labels, refDate);
+    expect(res.cleanTitle).toBe('Deploy backend');
+    expect(res.projectId).toBe('p-team');
+    expect(res.assignedToUserId).toBe('u2');
+    expect(res.assignedToUsername).toBe('mario');
+    expect(res.labelIds).toEqual(['l-veloce']);
+  });
 });
 
 describe('evaluateFilterQuery', () => {

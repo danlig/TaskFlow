@@ -1,8 +1,8 @@
-import type { Label, Priority, Project, RecurrenceRule } from '../types/todo';
+import type { Label, Priority, Project, ProjectMember, RecurrenceRule } from '../types/todo';
 import { addDaysISO, toISODate } from './dateUtils';
 
 export interface ParsedToken {
-  kind: 'date' | 'time' | 'recurrence' | 'priority' | 'project' | 'label';
+  kind: 'date' | 'time' | 'recurrence' | 'priority' | 'project' | 'label' | 'assignee';
   raw: string;
   display: string;
   start: number;
@@ -17,6 +17,8 @@ export interface ParsedTaskResult {
   priority: Priority | null;
   projectId: string | null;
   labelIds: string[];
+  assignedToUserId: string | null;
+  assignedToUsername: string | null;
   tokens: ParsedToken[];
 }
 
@@ -96,7 +98,8 @@ export function parseTaskInput(
   input: string,
   projects: Project[],
   labels: Label[],
-  now: Date = new Date()
+  now: Date = new Date(),
+  members: ProjectMember[] = []
 ): ParsedTaskResult {
   const tokens: ParsedToken[] = [];
   const usedRanges: Array<[number, number]> = [];
@@ -107,6 +110,8 @@ export function parseTaskInput(
   let priority: Priority | null = null;
   let projectId: string | null = null;
   const labelIds: string[] = [];
+  let assignedToUserId: string | null = null;
+  let assignedToUsername: string | null = null;
 
   const todayISO = toISODate(now);
 
@@ -149,19 +154,32 @@ export function parseTaskInput(
     }
   }
 
-  // 2. Labels (@labelName)
+  // 2. Assignees & Labels (@username or @labelName)
+  const matchedProject = projectId ? projects.find((p) => p.id === projectId) : undefined;
+  const effectiveMembers = matchedProject ? (matchedProject.members ?? []) : members;
+  const memberMap = new Map(effectiveMembers.map((m) => [m.username.toLowerCase(), m]));
   const labelMap = new Map(labels.map((l) => [l.name.toLowerCase(), l]));
   for (const m of input.matchAll(/(?:^|\s)(@([^\s#@]+))/g)) {
     const fullAt = m[1];
     const name = m[2].toLowerCase();
     const start = m.index! + m[0].indexOf('@');
     const end = start + fullAt.length;
-    const found = labelMap.get(name);
-    if (found && !overlaps(usedRanges, start, end)) {
-      if (!labelIds.includes(found.id)) {
-        labelIds.push(found.id);
+    if (overlaps(usedRanges, start, end)) continue;
+
+    const foundMember = memberMap.get(name);
+    if (foundMember && !assignedToUserId) {
+      assignedToUserId = foundMember.userId;
+      assignedToUsername = foundMember.username;
+      claim('assignee', start, end, `@${foundMember.username}`);
+      continue;
+    }
+
+    const foundLabel = labelMap.get(name);
+    if (foundLabel) {
+      if (!labelIds.includes(foundLabel.id)) {
+        labelIds.push(foundLabel.id);
       }
-      claim('label', start, end, `@${found.name}`);
+      claim('label', start, end, `@${foundLabel.name}`);
     }
   }
 
@@ -385,6 +403,8 @@ export function parseTaskInput(
     priority,
     projectId,
     labelIds,
+    assignedToUserId,
+    assignedToUsername,
     tokens: [...tokens].sort((a, b) => a.start - b.start),
   };
 }

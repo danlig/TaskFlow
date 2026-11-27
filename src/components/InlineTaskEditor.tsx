@@ -26,6 +26,12 @@ import {
 import { addDaysISO, formatDueDateLabel, getTodayISO } from '../utils/dateUtils';
 import { parseTaskInput } from '../utils/nlpParser';
 import { formatRecurrenceItalian } from '../utils/recurrence';
+import {
+  applyAutocompleteSuggestion,
+  getAutocompleteMatch,
+  getAutocompleteSuggestions,
+  type AutocompleteSuggestion,
+} from '../utils/taskAutocomplete';
 
 export interface TaskComposerValues {
   title: string;
@@ -108,10 +114,14 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
     dueDate?: boolean;
     dueTime?: boolean;
     recurrence?: boolean;
+    assignee?: boolean;
   }>({});
 
   const [openMenu, setOpenMenu] = useState<'date' | 'priority' | 'project' | 'labels' | 'assignee' | null>(null);
   const [saving, setSaving] = useState(false);
+  const [cursorPos, setCursorPos] = useState(0);
+  const [autocompleteIndex, setAutocompleteIndex] = useState(0);
+  const [dismissedAutocompleteKey, setDismissedAutocompleteKey] = useState<string | null>(null);
 
   const titleInputRef = useRef<HTMLInputElement>(null);
 
@@ -120,6 +130,11 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
       titleInputRef.current?.focus();
     }
   }, [autoFocus]);
+
+  const baseProjectMembers = useMemo(() => {
+    const targetProjectId = manualProjectId ?? defaultProjectId;
+    return projects.find((p) => p.id === targetProjectId)?.members ?? [];
+  }, [projects, manualProjectId, defaultProjectId]);
 
   const parsed = useMemo(() => {
     if (!enableNlp) {
@@ -131,6 +146,8 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
         priority: null,
         projectId: null,
         labelIds: [],
+        assignedToUserId: null,
+        assignedToUsername: null,
         tokens: [],
       };
     }
@@ -144,11 +161,13 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
         priority: null,
         projectId: null,
         labelIds: [],
+        assignedToUserId: null,
+        assignedToUsername: null,
         tokens: [],
       };
     }
-    return parseTaskInput(rawTitle, projects, labels);
-  }, [enableNlp, initialTask, rawTitle, projects, labels]);
+    return parseTaskInput(rawTitle, projects, labels, new Date(), baseProjectMembers);
+  }, [enableNlp, initialTask, rawTitle, projects, labels, baseProjectMembers]);
 
   const effectiveProjectId = touched.project
     ? (manualProjectId ?? defaultProjectId)
@@ -190,12 +209,71 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
   const currentProjectMembers = currentProject?.members ?? [];
   const todayISO = getTodayISO();
 
+  const effectiveAssignedToUserId = touched.assignee
+    ? assignedToUserId
+    : (parsed.assignedToUserId ?? assignedToUserId);
+  const effectiveAssignedToUsername = touched.assignee
+    ? assignedToUsername
+    : (parsed.assignedToUsername ?? assignedToUsername);
+
   useEffect(() => {
     if (assignedToUserId && !currentProjectMembers.some((m) => m.userId === assignedToUserId)) {
       setAssignedToUserId(null);
       setAssignedToUsername(null);
     }
   }, [assignedToUserId, currentProjectMembers]);
+
+  const autocompleteMatch = useMemo(
+    () => (enableNlp ? getAutocompleteMatch(rawTitle, cursorPos) : null),
+    [enableNlp, rawTitle, cursorPos]
+  );
+  const autocompleteKey = autocompleteMatch
+    ? `${autocompleteMatch.start}:${autocompleteMatch.trigger}:${autocompleteMatch.query}`
+    : null;
+  const autocompleteSuggestions = useMemo(
+    () =>
+      getAutocompleteSuggestions(autocompleteMatch, {
+        projects,
+        labels,
+        members: currentProjectMembers,
+      }),
+    [autocompleteMatch, projects, labels, currentProjectMembers]
+  );
+  const isAutocompleteOpen =
+    Boolean(autocompleteMatch) &&
+    autocompleteSuggestions.length > 0 &&
+    dismissedAutocompleteKey !== autocompleteKey;
+
+  useEffect(() => {
+    setAutocompleteIndex(0);
+  }, [autocompleteKey]);
+
+  const applySuggestion = (suggestion: AutocompleteSuggestion) => {
+    if (!autocompleteMatch) return;
+    const next = applyAutocompleteSuggestion(rawTitle, autocompleteMatch, suggestion);
+    setRawTitle(next.value);
+    setCursorPos(next.cursorPos);
+    setDismissedAutocompleteKey(null);
+    setAutocompleteIndex(0);
+
+    if (suggestion.kind === 'project') {
+      setTouched((t) => ({ ...t, project: false }));
+    } else if (suggestion.kind === 'assignee') {
+      setTouched((t) => ({ ...t, assignee: false }));
+    } else if (suggestion.kind === 'priority') {
+      setTouched((t) => ({ ...t, priority: false }));
+    } else if (suggestion.kind === 'date' || suggestion.kind === 'recurrence') {
+      setTouched((t) => ({ ...t, dueDate: false, recurrence: false }));
+    }
+
+    requestAnimationFrame(() => {
+      const el = titleInputRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(next.cursorPos, next.cursorPos);
+      }
+    });
+  };
 
   const submitValues = async () => {
     const finalTitle = (enableNlp ? parsed.cleanTitle : rawTitle.trim()) || rawTitle.trim();
@@ -214,8 +292,8 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
         recurrence: effectiveRecurrence,
         labelIds: effectiveLabelIds,
         kanbanStatus: defaultKanbanStatus,
-        assignedToUserId,
-        assignedToUsername,
+        assignedToUserId: effectiveAssignedToUserId,
+        assignedToUsername: effectiveAssignedToUsername,
       });
     } finally {
       setSaving(false);
@@ -241,20 +319,131 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
       }}
       className="rounded-xl border border-[#DDDDDD] bg-white p-3 shadow-sm dark:border-[#3A3A3A] dark:bg-[#252525]"
     >
-      <input
-        ref={titleInputRef}
-        type="text"
-        value={rawTitle}
-        onChange={(e) => setRawTitle(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.stopPropagation();
-            onCancel();
-          }
-        }}
-        placeholder="Nome attività (es. Riunione domani alle 10 p1 #Lavoro)"
-        className="w-full bg-transparent text-base font-medium text-[#202020] placeholder-[#999999] outline-none sm:text-[14px] dark:text-[#EDEDED] dark:placeholder-[#777777]"
-      />
+      <div className="relative">
+        <input
+          ref={titleInputRef}
+          type="text"
+          value={rawTitle}
+          onChange={(e) => {
+            setRawTitle(e.target.value);
+            setCursorPos(e.target.selectionStart ?? e.target.value.length);
+            setDismissedAutocompleteKey(null);
+          }}
+          onClick={(e) => {
+            setCursorPos(e.currentTarget.selectionStart ?? rawTitle.length);
+          }}
+          onKeyUp={(e) => {
+            if (!['ArrowDown', 'ArrowUp', 'Enter', 'Tab', 'Escape'].includes(e.key)) {
+              setCursorPos(e.currentTarget.selectionStart ?? rawTitle.length);
+            }
+          }}
+          onKeyDown={(e) => {
+            if (isAutocompleteOpen) {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setAutocompleteIndex((prev) => (prev + 1) % autocompleteSuggestions.length);
+                return;
+              }
+              if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setAutocompleteIndex(
+                  (prev) => (prev - 1 + autocompleteSuggestions.length) % autocompleteSuggestions.length
+                );
+                return;
+              }
+              if (e.key === 'Enter' || e.key === 'Tab') {
+                const chosen = autocompleteSuggestions[autocompleteIndex] ?? autocompleteSuggestions[0];
+                if (chosen) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  applySuggestion(chosen);
+                  return;
+                }
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                setDismissedAutocompleteKey(autocompleteKey);
+                return;
+              }
+            }
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              onCancel();
+            }
+          }}
+          placeholder="Nome attività (es. Riunione #Lavoro @persona /domani !1)"
+          className="w-full bg-transparent text-base font-medium text-[#202020] placeholder-[#999999] outline-none sm:text-[14px] dark:text-[#EDEDED] dark:placeholder-[#777777]"
+        />
+
+        {/* Autocomplete dropdown */}
+        {isAutocompleteOpen && (
+          <div
+            role="listbox"
+            aria-label="Suggerimenti rapidi"
+            className="absolute top-full right-0 left-0 z-40 mt-1.5 max-h-64 overflow-y-auto rounded-xl border border-[#E5E5E5] bg-white p-1.5 shadow-xl dark:border-[#3A3A3A] dark:bg-[#2A2A2A]"
+          >
+            {autocompleteSuggestions.map((item, idx) => {
+              const active = idx === autocompleteIndex;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    applySuggestion(item);
+                  }}
+                  onMouseEnter={() => setAutocompleteIndex(idx)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs transition-colors sm:py-1.5 ${
+                    active
+                      ? 'bg-[#DC4C3E]/10 text-[#202020] dark:bg-[#DE4C4A]/20 dark:text-[#EDEDED]'
+                      : 'text-[#333333] hover:bg-[#F5F5F5] dark:text-[#DDDDDD] dark:hover:bg-[#333333]'
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    {item.kind === 'project' &&
+                      (item.emoji ? (
+                        <span className="text-sm leading-none">{item.emoji}</span>
+                      ) : (
+                        <FolderKanban
+                          className="h-3.5 w-3.5 shrink-0"
+                          style={{ color: item.color ?? '#246FE0' }}
+                        />
+                      ))}
+                    {item.kind === 'assignee' && (
+                      <UserCheck className="h-3.5 w-3.5 shrink-0 text-[#246FE0] dark:text-[#68A2FF]" />
+                    )}
+                    {item.kind === 'label' && (
+                      <Tag className="h-3.5 w-3.5 shrink-0" style={{ color: item.color }} />
+                    )}
+                    {item.kind === 'priority' && (
+                      <Flag className="h-3.5 w-3.5 shrink-0" style={{ color: item.color }} />
+                    )}
+                    {item.kind === 'date' && (
+                      <Calendar className="h-3.5 w-3.5 shrink-0 text-[#058527] dark:text-[#4BB543]" />
+                    )}
+                    {item.kind === 'recurrence' && (
+                      <Repeat className="h-3.5 w-3.5 shrink-0 text-[#DC4C3E] dark:text-[#FF8A80]" />
+                    )}
+                    <span className="truncate font-medium">{item.label}</span>
+                  </span>
+                  {item.sublabel && (
+                    <span className="shrink-0 text-[11px] text-[#888888] dark:text-[#999999]">
+                      {item.sublabel}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+            <div className="mt-1 hidden items-center justify-between border-t border-[#EEEEEE] px-2 pt-1 text-[10px] text-[#999999] sm:flex dark:border-[#3A3A3A] dark:text-[#777777]">
+              <span>↑↓ naviga · Invio/Tab inserisci</span>
+              <span>Esc chiudi</span>
+            </div>
+          </div>
+        )}
+      </div>
 
       <textarea
         value={description}
@@ -360,13 +549,13 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
             type="button"
             onClick={() => setOpenMenu(openMenu === 'assignee' ? null : 'assignee')}
             className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors sm:px-2.5 sm:py-1 ${
-              assignedToUsername
+              effectiveAssignedToUsername
                 ? 'border-[#246FE0]/40 bg-[#246FE0]/10 text-[#246FE0] dark:text-[#68A2FF]'
                 : 'border-[#E0E0E0] text-[#555555] hover:bg-[#F5F5F5] dark:border-[#3A3A3A] dark:text-[#BBBBBB] dark:hover:bg-[#303030]'
             }`}
           >
             <UserCheck className="h-3.5 w-3.5" />
-            <span>{assignedToUsername ? `@${assignedToUsername}` : 'Assegna'}</span>
+            <span>{effectiveAssignedToUsername ? `@${effectiveAssignedToUsername}` : 'Assegna'}</span>
           </button>
         )}
 
@@ -560,17 +749,18 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
               onClick={() => {
                 setAssignedToUserId(null);
                 setAssignedToUsername(null);
+                setTouched((t) => ({ ...t, assignee: true }));
                 setOpenMenu(null);
               }}
               className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs hover:bg-[#F5F5F5] sm:py-1.5 dark:hover:bg-[#333333] ${
-                !assignedToUserId ? 'font-semibold bg-[#F5F5F5] dark:bg-[#333333]' : ''
+                !effectiveAssignedToUserId ? 'font-semibold bg-[#F5F5F5] dark:bg-[#333333]' : ''
               }`}
             >
               <span>Nessuno</span>
-              {!assignedToUserId && <span className="text-[#DC4C3E]">✓</span>}
+              {!effectiveAssignedToUserId && <span className="text-[#DC4C3E]">✓</span>}
             </button>
             {currentProjectMembers.map((m) => {
-              const isSelectedMember = assignedToUserId === m.userId;
+              const isSelectedMember = effectiveAssignedToUserId === m.userId;
               return (
                 <button
                   key={m.userId}
@@ -578,6 +768,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
                   onClick={() => {
                     setAssignedToUserId(m.userId);
                     setAssignedToUsername(m.username);
+                    setTouched((t) => ({ ...t, assignee: true }));
                     setOpenMenu(null);
                   }}
                   className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs hover:bg-[#F5F5F5] sm:py-1.5 dark:hover:bg-[#333333] ${

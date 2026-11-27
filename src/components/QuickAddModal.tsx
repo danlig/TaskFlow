@@ -70,10 +70,12 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         />
 
         <p className="mt-2.5 text-[11px] text-[#888888] dark:text-[#777777]">
-          Suggerimento: scrivi ad esempio{' '}
-          <code className="rounded bg-[#F3F3F3] px-1 py-0.5 dark:bg-[#1E1E1E]">
-            Chiamare Marco domani alle 15 p1 @veloce
-          </code>
+          Suggerimento: usa{' '}
+          <code className="rounded bg-[#F3F3F3] px-1 py-0.5 dark:bg-[#1E1E1E]">#progetto</code>,{' '}
+          <code className="rounded bg-[#F3F3F3] px-1 py-0.5 dark:bg-[#1E1E1E]">@persona</code> /{' '}
+          <code className="rounded bg-[#F3F3F3] px-1 py-0.5 dark:bg-[#1E1E1E]">@etichetta</code>,{' '}
+          <code className="rounded bg-[#F3F3F3] px-1 py-0.5 dark:bg-[#1E1E1E]">!</code> (priorità),{' '}
+          <code className="rounded bg-[#F3F3F3] px-1 py-0.5 dark:bg-[#1E1E1E]">/</code> (scadenza)
         </p>
       </div>
     </BottomSheet>
