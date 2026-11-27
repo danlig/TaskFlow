@@ -147,7 +147,10 @@ export const AdminModal: React.FC<AdminModalProps> = ({ isOpen, onClose }) => {
                     <div>
                       <div className="font-semibold">@{u.username}</div>
                       <div className="text-[11px] text-[#777777] dark:text-[#999999]">
-                        Registrato il {formatDateTime(u.createdAt)}
+                        Registrato il {formatDateTime(u.createdAt)} · IP:{' '}
+                        <span className="font-mono text-[#444444] dark:text-[#CCCCCC]">
+                          {u.registrationIp ?? 'N/D'}
+                        </span>
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
@@ -238,6 +241,14 @@ export const AdminModal: React.FC<AdminModalProps> = ({ isOpen, onClose }) => {
                         </div>
                         <div className="mt-1 text-[11px] text-[#777777] dark:text-[#999999]">
                           Ultimo accesso: {formatDateTime(u.lastLoginAt)}
+                          {' · '}IP reg.:{' '}
+                          <span className="font-mono text-[#555555] dark:text-[#BBBBBB]">
+                            {u.registrationIp ?? 'N/D'}
+                          </span>
+                          {' · '}IP ultimo accesso:{' '}
+                          <span className="font-mono text-[#555555] dark:text-[#BBBBBB]">
+                            {u.lastLoginIp ?? 'N/D'}
+                          </span>
                           {u.mustChangePassword ? ' · Password temporanea attiva' : ''}
                         </div>
                       </div>

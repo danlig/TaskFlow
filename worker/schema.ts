@@ -13,7 +13,9 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     updated_at INTEGER NOT NULL,
     approved_at INTEGER,
     approved_by TEXT,
-    last_login_at INTEGER
+    last_login_at INTEGER,
+    registration_ip TEXT,
+    last_login_ip TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS idx_users_status_created ON users(status, created_at DESC)`,
   `CREATE TABLE IF NOT EXISTS sessions (
@@ -88,6 +90,10 @@ const SCHEMA_STATEMENTS: readonly string[] = [
     sort_order INTEGER NOT NULL DEFAULT 0,
     kanban_status TEXT,
     estimated_minutes INTEGER,
+    created_by_user_id TEXT,
+    created_by_username TEXT,
+    assigned_to_user_id TEXT,
+    assigned_to_username TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     sync_seq INTEGER NOT NULL,
@@ -236,14 +242,35 @@ export async function ensureDatabaseSchema(db: D1Database): Promise<void> {
     promise = (async () => {
       await db.batch(SCHEMA_STATEMENTS.map((sql) => db.prepare(sql)));
 
+      const userColsRes = await db.prepare(`PRAGMA table_info(users)`).all<{ name: string }>();
+      const existingUserCols = new Set((userColsRes.results ?? []).map((c) => c.name));
+      const alterStmts = [];
+      if (!existingUserCols.has('registration_ip')) {
+        alterStmts.push(db.prepare(`ALTER TABLE users ADD COLUMN registration_ip TEXT`));
+      }
+      if (!existingUserCols.has('last_login_ip')) {
+        alterStmts.push(db.prepare(`ALTER TABLE users ADD COLUMN last_login_ip TEXT`));
+      }
+
       const colsRes = await db.prepare(`PRAGMA table_info(user_tasks)`).all<{ name: string }>();
       const existingCols = new Set((colsRes.results ?? []).map((c) => c.name));
-      const alterStmts = [];
       if (!existingCols.has('kanban_status')) {
         alterStmts.push(db.prepare(`ALTER TABLE user_tasks ADD COLUMN kanban_status TEXT`));
       }
       if (!existingCols.has('estimated_minutes')) {
         alterStmts.push(db.prepare(`ALTER TABLE user_tasks ADD COLUMN estimated_minutes INTEGER`));
+      }
+      if (!existingCols.has('created_by_user_id')) {
+        alterStmts.push(db.prepare(`ALTER TABLE user_tasks ADD COLUMN created_by_user_id TEXT`));
+      }
+      if (!existingCols.has('created_by_username')) {
+        alterStmts.push(db.prepare(`ALTER TABLE user_tasks ADD COLUMN created_by_username TEXT`));
+      }
+      if (!existingCols.has('assigned_to_user_id')) {
+        alterStmts.push(db.prepare(`ALTER TABLE user_tasks ADD COLUMN assigned_to_user_id TEXT`));
+      }
+      if (!existingCols.has('assigned_to_username')) {
+        alterStmts.push(db.prepare(`ALTER TABLE user_tasks ADD COLUMN assigned_to_username TEXT`));
       }
 
       const projColsRes = await db.prepare(`PRAGMA table_info(user_projects)`).all<{ name: string }>();

@@ -15,6 +15,8 @@ import {
   deleteTaskWithSubtasks,
   removeSharedFolderLocally,
   removeSharedProjectLocally,
+  reorderFolders,
+  reorderProjects,
   rescheduleOverdueToToday,
   restoreTaskDueDates,
   restoreTasks,
@@ -342,6 +344,8 @@ const MainShell: React.FC = () => {
       recurrence: values.recurrence,
       labelIds: values.labelIds,
       kanbanStatus: values.kanbanStatus,
+      assignedToUserId: values.assignedToUserId ?? null,
+      assignedToUsername: values.assignedToUsername ?? null,
     });
   };
 
@@ -356,6 +360,12 @@ const MainShell: React.FC = () => {
       dueTime: values.dueTime,
       recurrence: values.recurrence,
       labelIds: values.labelIds,
+      ...(values.assignedToUserId !== undefined
+        ? {
+            assignedToUserId: values.assignedToUserId,
+            assignedToUsername: values.assignedToUsername ?? null,
+          }
+        : {}),
     });
   };
 
@@ -791,6 +801,8 @@ const MainShell: React.FC = () => {
         onMoveProjectToFolder={async (proj, folderId) => {
           await updateProject(proj.id, { folderId });
         }}
+        onReorderProjects={reorderProjects}
+        onReorderFolders={reorderFolders}
         onCreateFolder={() => {
           setEditingFolder(null);
           setFolderModalOpen(true);

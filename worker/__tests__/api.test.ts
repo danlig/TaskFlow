@@ -1164,4 +1164,182 @@ describe('TaskFlow Worker API', () => {
     expect(pullBobAfterLeave.shared.folders).toHaveLength(0);
     expect(pullBobAfterLeave.shared.projects).toHaveLength(0);
   });
+
+  it('tracks registration/login IPs for admin and task creator/assignee/members in shared projects', async () => {
+    const regAdmin = await apiReq(env, '/api/auth/register', {
+      method: 'POST',
+      ip: '203.0.113.10',
+      body: { username: 'alice', password: 'AlicePassword123!' },
+    });
+    const cookieA = extractCookieValue(regAdmin.headers.get('Set-Cookie'));
+    const aliceId = ((await regAdmin.json()) as { user: { id: string } }).user.id;
+
+    await apiReq(env, '/api/auth/register', {
+      method: 'POST',
+      ip: '198.51.100.42',
+      body: { username: 'bob', password: 'BobPassword123!' },
+    });
+
+    const usersBefore = ((await (await apiReq(env, '/api/admin/users', { cookie: cookieA })).json()) as {
+      users: Array<{
+        id: string;
+        username: string;
+        registrationIp: string | null;
+        lastLoginIp: string | null;
+      }>;
+    }).users;
+    const aliceRec = usersBefore.find((u) => u.username === 'alice')!;
+    const bobRec = usersBefore.find((u) => u.username === 'bob')!;
+    expect(aliceRec.registrationIp).toBe('203.0.113.10');
+    expect(aliceRec.lastLoginIp).toBe('203.0.113.10');
+    expect(bobRec.registrationIp).toBe('198.51.100.42');
+    expect(bobRec.lastLoginIp).toBeNull();
+
+    await apiReq(env, `/api/admin/users/${bobRec.id}/approve`, { method: 'POST', cookie: cookieA });
+    const loginBob = await apiReq(env, '/api/auth/login', {
+      method: 'POST',
+      ip: '198.51.100.99',
+      body: { username: 'bob', password: 'BobPassword123!' },
+    });
+    const cookieB = extractCookieValue(loginBob.headers.get('Set-Cookie'));
+
+    const usersAfter = ((await (await apiReq(env, '/api/admin/users', { cookie: cookieA })).json()) as {
+      users: Array<{ username: string; registrationIp: string | null; lastLoginIp: string | null }>;
+    }).users;
+    const bobAfter = usersAfter.find((u) => u.username === 'bob')!;
+    expect(bobAfter.registrationIp).toBe('198.51.100.42');
+    expect(bobAfter.lastLoginIp).toBe('198.51.100.99');
+
+    const now = Date.now();
+    await apiReq(env, '/api/sync/push', {
+      method: 'POST',
+      cookie: cookieA,
+      body: {
+        items: [
+          {
+            entityType: 'project',
+            id: 'proj-collab',
+            updatedAt: now,
+            data: {
+              name: 'Shared Work',
+              color: '#DC4C3E',
+              isFavorite: false,
+              isInbox: false,
+              viewMode: 'list',
+              order: 0,
+              createdAt: now,
+            },
+          },
+          {
+            entityType: 'task',
+            id: 'task-collab-1',
+            updatedAt: now,
+            data: {
+              title: 'Initial task',
+              description: '',
+              projectId: 'proj-collab',
+              sectionId: null,
+              parentId: null,
+              priority: 2,
+              dueDate: null,
+              dueTime: null,
+              recurrence: null,
+              labelIds: [],
+              isCompleted: false,
+              completedAt: null,
+              order: 0,
+              assignedToUserId: bobRec.id,
+              assignedToUsername: 'bob',
+              createdAt: now,
+            },
+          },
+        ],
+      },
+    });
+
+    await apiReq(env, '/api/projects/proj-collab/shares', {
+      method: 'POST',
+      cookie: cookieA,
+      body: { username: 'bob', role: 'editor' },
+    });
+
+    // Bob edits task-collab-1 and creates task-collab-2 assigned to Alice
+    const bobPush = await apiReq(env, '/api/sync/push', {
+      method: 'POST',
+      cookie: cookieB,
+      body: {
+        items: [
+          {
+            entityType: 'task',
+            id: 'task-collab-1',
+            projectOwnerId: aliceId,
+            updatedAt: now + 50,
+            data: {
+              title: 'Edited by Bob',
+              description: '',
+              projectId: 'proj-collab',
+              sectionId: null,
+              parentId: null,
+              priority: 1,
+              dueDate: null,
+              dueTime: null,
+              recurrence: null,
+              labelIds: [],
+              isCompleted: false,
+              completedAt: null,
+              order: 0,
+              assignedToUserId: bobRec.id,
+              assignedToUsername: 'bob',
+              createdAt: now,
+            },
+          },
+          {
+            entityType: 'task',
+            id: 'task-collab-2',
+            projectOwnerId: aliceId,
+            updatedAt: now + 60,
+            data: {
+              title: 'Created by Bob',
+              description: '',
+              projectId: 'proj-collab',
+              sectionId: null,
+              parentId: null,
+              priority: 3,
+              dueDate: null,
+              dueTime: null,
+              recurrence: null,
+              labelIds: [],
+              isCompleted: false,
+              completedAt: null,
+              order: 1,
+              assignedToUserId: aliceId,
+              assignedToUsername: 'alice',
+              createdAt: now + 60,
+            },
+          },
+        ],
+      },
+    });
+    expect(bobPush.status).toBe(200);
+
+    const pullAlice = (await (await apiReq(env, '/api/sync?since=0', { cookie: cookieA })).json()) as {
+      tasks: Array<{
+        id: string;
+        createdByUsername: string | null;
+        assignedToUsername: string | null;
+      }>;
+      projectMembers: Record<string, Array<{ userId: string; username: string; role: string }>>;
+    };
+
+    expect(pullAlice.projectMembers['proj-collab'].map((m) => m.username).sort()).toEqual([
+      'alice',
+      'bob',
+    ]);
+    const t1 = pullAlice.tasks.find((t) => t.id === 'task-collab-1')!;
+    const t2 = pullAlice.tasks.find((t) => t.id === 'task-collab-2')!;
+    expect(t1.createdByUsername).toBe('alice'); // Preserved original creator despite Bob's edit
+    expect(t1.assignedToUsername).toBe('bob');
+    expect(t2.createdByUsername).toBe('bob');
+    expect(t2.assignedToUsername).toBe('alice');
+  });
 });

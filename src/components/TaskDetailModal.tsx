@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Calendar,
   ChevronRight,
@@ -11,10 +11,13 @@ import {
   Tag,
   Timer,
   Trash2,
+  User,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { usePomodoro } from '../context/PomodoroContext';
 import {
+  isCollaborativeProject,
   PRIORITY_CONFIG,
   type Label,
   type Priority,
@@ -57,6 +60,8 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   const [description, setDescription] = useState('');
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
   const [addingSubtask, setAddingSubtask] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const titleInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (task) {
@@ -64,14 +69,69 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
       setDescription(task.description);
       setAddingSubtask(false);
       setNewSubtaskTitle('');
+      setConfirmDelete(false);
     }
   }, [task?.id, task?.title, task?.description]);
 
+  const project = task ? projects.find((p) => p.id === task.projectId) : undefined;
+  const isReadOnly = project?.shareRole === 'viewer';
+
+  useEffect(() => {
+    if (!task) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isReadOnly) return;
+
+      if (confirmDelete) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          e.stopPropagation();
+          onDeleteTask(task);
+          onClose();
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          setConfirmDelete(false);
+          return;
+        }
+        return;
+      }
+
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.tagName.toLowerCase() === 'input' ||
+          target.tagName.toLowerCase() === 'textarea' ||
+          target.tagName.toLowerCase() === 'select' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      if (e.code === 'Space' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        titleInputRef.current?.focus();
+        titleInputRef.current?.select();
+      } else if (e.key === 'Delete') {
+        e.preventDefault();
+        e.stopPropagation();
+        setConfirmDelete(true);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [confirmDelete, isReadOnly, onClose, onDeleteTask, task]);
+
   if (!task) return null;
 
-  const project = projects.find((p) => p.id === task.projectId);
-  const isReadOnly = project?.shareRole === 'viewer';
   const isSharedProject = Boolean(project?.shareRole && project.shareRole !== 'owner');
+  const isCollaborative = isCollaborativeProject(project);
+  const projectMembers = project?.members ?? [];
   const editableProjects = projects.filter((p) => !p.shareRole || p.shareRole === 'owner');
   const parentTask = task.parentId ? allTasks.find((t) => t.id === task.parentId) : undefined;
   const projectSections = sections
@@ -238,6 +298,34 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
         </div>
       </div>
 
+      {/* Conferma eliminazione da tastiera (DEL -> ENTER) */}
+      {confirmDelete && !isReadOnly && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D1453B]/30 bg-red-50 px-5 py-2.5 text-xs dark:bg-red-950/30">
+          <span className="font-medium text-[#B3261E] dark:text-[#FF8A80]">
+            Eliminare “{task.title}”? Premi <kbd className="rounded border border-current/30 px-1 py-0.5 text-[10px]">Invio</kbd> per confermare o <kbd className="rounded border border-current/30 px-1 py-0.5 text-[10px]">Esc</kbd> per annullare.
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(false)}
+              className="rounded-lg border border-[#DDDDDD] bg-white px-2.5 py-1 font-semibold text-[#555555] hover:bg-[#F5F5F5] dark:border-[#444444] dark:bg-[#262626] dark:text-[#CCCCCC]"
+            >
+              Annulla
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onDeleteTask(task);
+                onClose();
+              }}
+              className="rounded-lg bg-[#D1453B] px-2.5 py-1 font-semibold text-white hover:bg-[#B3261E]"
+            >
+              Elimina
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* 2-column body */}
       <div className="grid flex-1 grid-cols-1 overflow-y-auto md:grid-cols-[1fr_250px]">
         {/* Colonna sinistra: titolo, descrizione, sotto-task */}
@@ -253,6 +341,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
             </div>
             <div className="min-w-0 flex-1">
               <input
+                ref={titleInputRef}
                 type="text"
                 readOnly={isReadOnly}
                 value={title}
@@ -546,6 +635,49 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
               ))}
             </div>
           </div>
+
+          {isCollaborative && projectMembers.length > 0 && (
+            <div>
+              <label className="mb-1 flex items-center gap-1.5 font-semibold text-[#666666] dark:text-[#AAAAAA]">
+                <UserCheck className="h-3.5 w-3.5" /> Assegnata a
+              </label>
+              <select
+                value={task.assignedToUserId ?? ''}
+                disabled={isReadOnly}
+                onChange={async (e) => {
+                  const nextId = e.target.value || null;
+                  const member = nextId
+                    ? projectMembers.find((m) => m.userId === nextId) ?? null
+                    : null;
+                  await updateTask(task.id, {
+                    assignedToUserId: member?.userId ?? null,
+                    assignedToUsername: member?.username ?? null,
+                  });
+                }}
+                className="w-full rounded-lg border border-[#E0E0E0] bg-white px-2.5 py-2.5 text-base outline-none disabled:opacity-60 sm:py-1.5 sm:text-xs dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+              >
+                <option value="">Nessuno</option>
+                {projectMembers.map((m) => (
+                  <option key={m.userId} value={m.userId}>
+                    @{m.username}
+                    {m.role === 'owner' ? ' (Proprietario)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {isCollaborative && task.createdByUsername && (
+            <div className="flex items-center justify-between rounded-lg border border-[#E8E5E0] bg-white px-2.5 py-2 text-xs dark:border-[#333333] dark:bg-[#1E1E1E]">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-[#666666] dark:text-[#AAAAAA]">
+                <User className="h-3.5 w-3.5" />
+                Creata da
+              </span>
+              <span className="font-medium text-[#202020] dark:text-[#EDEDED]">
+                @{task.createdByUsername}
+              </span>
+            </div>
+          )}
 
           {!isSharedProject && (
             <div>

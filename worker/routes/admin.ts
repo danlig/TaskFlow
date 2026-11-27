@@ -21,6 +21,8 @@ interface AdminUserRow {
   approved_at: number | null;
   approved_by: string | null;
   last_login_at: number | null;
+  registration_ip: string | null;
+  last_login_ip: string | null;
 }
 
 function toAdminUserDto(r: AdminUserRow): AdminUserDto {
@@ -35,6 +37,8 @@ function toAdminUserDto(r: AdminUserRow): AdminUserDto {
     approvedAt: r.approved_at,
     approvedBy: r.approved_by,
     lastLoginAt: r.last_login_at,
+    registrationIp: r.registration_ip ?? null,
+    lastLoginIp: r.last_login_ip ?? null,
   };
 }
 
@@ -70,7 +74,7 @@ export async function handleAdminRoute(
 
   if (pathname === '/api/admin/users' && request.method === 'GET') {
     const res = await env.DB.prepare(
-      `SELECT id, username, role, status, must_change_password, created_at, updated_at, approved_at, approved_by, last_login_at
+      `SELECT id, username, role, status, must_change_password, created_at, updated_at, approved_at, approved_by, last_login_at, registration_ip, last_login_ip
        FROM users
        ORDER BY
          CASE status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END,

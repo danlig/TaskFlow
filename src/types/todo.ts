@@ -12,6 +12,12 @@ export type ShareRole = 'editor' | 'viewer';
 export type ProjectRole = 'owner' | ShareRole;
 export type KanbanStatus = 'todo' | 'in_progress' | 'done';
 
+export interface ProjectMember {
+  userId: string;
+  username: string;
+  role: ProjectRole;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -29,6 +35,16 @@ export interface Project {
   ownerUsername?: string;
   shareRole?: ProjectRole;
   sharedCount?: number;
+  members?: ProjectMember[];
+}
+
+export function isCollaborativeProject(project?: Project | null): boolean {
+  return Boolean(
+    project &&
+      ((project.sharedCount ?? 0) > 0 ||
+        (project.shareRole && project.shareRole !== 'owner') ||
+        (project.members && project.members.length > 1))
+  );
 }
 
 export interface ProjectFolder {
@@ -101,6 +117,10 @@ export interface Section {
   createdAt: number;
   updatedAt?: number;
   isSample?: boolean;
+  createdByUserId?: string | null;
+  createdByUsername?: string | null;
+  assignedToUserId?: string | null;
+  assignedToUsername?: string | null;
 }
 
 export interface Task {
@@ -125,6 +145,10 @@ export interface Task {
   createdAt: number;
   updatedAt?: number;
   isSample?: boolean;
+  createdByUserId?: string | null;
+  createdByUsername?: string | null;
+  assignedToUserId?: string | null;
+  assignedToUsername?: string | null;
 }
 
 export interface Label {
@@ -172,6 +196,8 @@ export interface AdminUser extends AuthUser {
   updatedAt: number;
   approvedAt: number | null;
   approvedBy: string | null;
+  registrationIp: string | null;
+  lastLoginIp: string | null;
 }
 
 export type SyncEntityType =

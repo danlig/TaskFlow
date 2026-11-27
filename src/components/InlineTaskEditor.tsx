@@ -7,10 +7,12 @@ import {
   Repeat,
   Sparkles,
   Tag,
+  UserCheck,
   X,
 } from 'lucide-react';
 import {
   INBOX_PROJECT_ID,
+  isCollaborativeProject,
   PRIORITY_CONFIG,
   type KanbanStatus,
   type Label,
@@ -36,6 +38,8 @@ export interface TaskComposerValues {
   recurrence: RecurrenceRule | null;
   labelIds: string[];
   kanbanStatus?: KanbanStatus | null;
+  assignedToUserId?: string | null;
+  assignedToUsername?: string | null;
 }
 
 interface InlineTaskEditorProps {
@@ -92,6 +96,12 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
     initialTask ? initialTask.recurrence : undefined
   );
   const [manualLabelIds, setManualLabelIds] = useState<string[]>(initialTask?.labelIds ?? []);
+  const [assignedToUserId, setAssignedToUserId] = useState<string | null>(
+    initialTask?.assignedToUserId ?? null
+  );
+  const [assignedToUsername, setAssignedToUsername] = useState<string | null>(
+    initialTask?.assignedToUsername ?? null
+  );
   const [touched, setTouched] = useState<{
     project?: boolean;
     priority?: boolean;
@@ -100,7 +110,7 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
     recurrence?: boolean;
   }>({});
 
-  const [openMenu, setOpenMenu] = useState<'date' | 'priority' | 'project' | 'labels' | null>(null);
+  const [openMenu, setOpenMenu] = useState<'date' | 'priority' | 'project' | 'labels' | 'assignee' | null>(null);
   const [saving, setSaving] = useState(false);
 
   const titleInputRef = useRef<HTMLInputElement>(null);
@@ -176,7 +186,16 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
   }, [effectiveProjectId, projectSections, sectionId]);
 
   const currentProject = projects.find((p) => p.id === effectiveProjectId);
+  const isCurrentCollaborative = isCollaborativeProject(currentProject);
+  const currentProjectMembers = currentProject?.members ?? [];
   const todayISO = getTodayISO();
+
+  useEffect(() => {
+    if (assignedToUserId && !currentProjectMembers.some((m) => m.userId === assignedToUserId)) {
+      setAssignedToUserId(null);
+      setAssignedToUsername(null);
+    }
+  }, [assignedToUserId, currentProjectMembers]);
 
   const submitValues = async () => {
     const finalTitle = (enableNlp ? parsed.cleanTitle : rawTitle.trim()) || rawTitle.trim();
@@ -195,6 +214,8 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
         recurrence: effectiveRecurrence,
         labelIds: effectiveLabelIds,
         kanbanStatus: defaultKanbanStatus,
+        assignedToUserId,
+        assignedToUsername,
       });
     } finally {
       setSaving(false);
@@ -332,6 +353,22 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
               : 'Etichette'}
           </span>
         </button>
+
+        {/* Assegnatario (progetti condivisi) */}
+        {isCurrentCollaborative && currentProjectMembers.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setOpenMenu(openMenu === 'assignee' ? null : 'assignee')}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors sm:px-2.5 sm:py-1 ${
+              assignedToUsername
+                ? 'border-[#246FE0]/40 bg-[#246FE0]/10 text-[#246FE0] dark:text-[#68A2FF]'
+                : 'border-[#E0E0E0] text-[#555555] hover:bg-[#F5F5F5] dark:border-[#3A3A3A] dark:text-[#BBBBBB] dark:hover:bg-[#303030]'
+            }`}
+          >
+            <UserCheck className="h-3.5 w-3.5" />
+            <span>{assignedToUsername ? `@${assignedToUsername}` : 'Assegna'}</span>
+          </button>
+        )}
 
         {/* Popover Data / Ora / Ricorrenza */}
         {openMenu === 'date' && (
@@ -512,6 +549,49 @@ export const InlineTaskEditor: React.FC<InlineTaskEditorProps> = ({
                 );
               })
             )}
+          </div>
+        )}
+
+        {/* Popover Assegnatario */}
+        {openMenu === 'assignee' && isCurrentCollaborative && (
+          <div className="mt-2 max-h-56 w-full overflow-y-auto rounded-xl border border-[#E5E5E5] bg-white p-1.5 shadow-lg sm:absolute sm:top-9 sm:left-48 sm:z-30 sm:mt-0 sm:w-52 sm:shadow-xl dark:border-[#3A3A3A] dark:bg-[#2A2A2A]">
+            <button
+              type="button"
+              onClick={() => {
+                setAssignedToUserId(null);
+                setAssignedToUsername(null);
+                setOpenMenu(null);
+              }}
+              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs hover:bg-[#F5F5F5] sm:py-1.5 dark:hover:bg-[#333333] ${
+                !assignedToUserId ? 'font-semibold bg-[#F5F5F5] dark:bg-[#333333]' : ''
+              }`}
+            >
+              <span>Nessuno</span>
+              {!assignedToUserId && <span className="text-[#DC4C3E]">✓</span>}
+            </button>
+            {currentProjectMembers.map((m) => {
+              const isSelectedMember = assignedToUserId === m.userId;
+              return (
+                <button
+                  key={m.userId}
+                  type="button"
+                  onClick={() => {
+                    setAssignedToUserId(m.userId);
+                    setAssignedToUsername(m.username);
+                    setOpenMenu(null);
+                  }}
+                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs hover:bg-[#F5F5F5] sm:py-1.5 dark:hover:bg-[#333333] ${
+                    isSelectedMember ? 'font-semibold bg-[#F5F5F5] dark:bg-[#333333]' : ''
+                  }`}
+                >
+                  <span className="truncate">
+                    @{m.username}
+                    {m.role === 'owner' ? ' (Proprietario)' : ''}
+                  </span>
+                  {isSelectedMember && <span className="text-[#DC4C3E]">✓</span>}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>

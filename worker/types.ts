@@ -22,6 +22,8 @@ export interface AdminUserDto extends AuthUserDto {
   updatedAt: number;
   approvedAt: number | null;
   approvedBy: string | null;
+  registrationIp: string | null;
+  lastLoginIp: string | null;
 }
 
 export type SyncEntityType =

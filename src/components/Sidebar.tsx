@@ -117,6 +117,10 @@ interface SidebarProps {
   onDeleteProject: (project: Project) => void;
   onToggleFavoriteProject: (project: Project) => void;
   onMoveProjectToFolder: (project: Project, folderId: string | null) => void;
+  onReorderProjects: (
+    updates: Array<{ id: string; order: number; folderId?: string | null }>
+  ) => Promise<void>;
+  onReorderFolders: (updates: Array<{ id: string; order: number }>) => Promise<void>;
   onCreateFolder: () => void;
   onEditFolder: (folder: ProjectFolder) => void;
   onDeleteFolder: (folder: ProjectFolder) => void;
@@ -168,6 +172,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onDeleteProject,
   onToggleFavoriteProject,
   onMoveProjectToFolder,
+  onReorderProjects,
+  onReorderFolders,
   onCreateFolder,
   onEditFolder,
   onDeleteFolder,
@@ -200,8 +206,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const { openContextMenu } = useContextMenu();
   const { isRunning: pomoRunning, secondsLeft: pomoSeconds, setPanelOpen: setPomodoroOpen } = usePomodoro();
   const [menuProjectId, setMenuProjectId] = useState<string | null>(null);
+  const [draggingType, setDraggingType] = useState<'project' | 'folder' | null>(null);
   const [draggingProjectIds, setDraggingProjectIds] = useState<string[]>([]);
+  const [draggingFolderId, setDraggingFolderId] = useState<string | null>(null);
   const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
+  const [dropIndicator, setDropIndicator] = useState<{
+    type: 'folder' | 'project';
+    id: string;
+    position: 'before' | 'after';
+  } | null>(null);
 
   const todayDayNum = new Date().getDate();
   const userProjects = projects
@@ -254,6 +267,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           : 'text-[#202020] hover:bg-[#F2EFEA] dark:text-[#EDEDED] dark:hover:bg-[#303030]'
     }`;
 
+  const resetDragState = () => {
+    setDraggingType(null);
+    setDraggingProjectIds([]);
+    setDraggingFolderId(null);
+    setDragOverTarget(null);
+    setDropIndicator(null);
+  };
+
   const getDraggedIds = (e: React.DragEvent): string[] => {
     const raw = e.dataTransfer.getData('application/x-taskflow-projects');
     if (raw) {
@@ -271,8 +292,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     e.preventDefault();
     e.stopPropagation();
     const ids = getDraggedIds(e);
-    setDragOverTarget(null);
-    setDraggingProjectIds([]);
+    resetDragState();
     if (ids.length === 0) return;
     for (const id of ids) {
       const p = ownedProjects.find((x) => x.id === id);
@@ -285,11 +305,37 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const handleDropToFolder = async (e: React.DragEvent, folder: ProjectFolder) => {
     e.preventDefault();
     e.stopPropagation();
+    if (draggingType === 'folder') {
+      const sourceFolderId =
+        e.dataTransfer.getData('application/x-taskflow-folder') || draggingFolderId;
+      const pos =
+        dropIndicator?.type === 'folder' && dropIndicator.id === folder.id
+          ? dropIndicator.position
+          : 'before';
+      resetDragState();
+      if (!sourceFolderId || sourceFolderId === folder.id) return;
+      const remaining = ownedFolders.filter((f) => f.id !== sourceFolderId);
+      const sourceObj = ownedFolders.find((f) => f.id === sourceFolderId);
+      const targetIdx = remaining.findIndex((f) => f.id === folder.id);
+      if (!sourceObj || targetIdx === -1) return;
+      remaining.splice(pos === 'after' ? targetIdx + 1 : targetIdx, 0, sourceObj);
+      await onReorderFolders(remaining.map((f, idx) => ({ id: f.id, order: idx })));
+      return;
+    }
+
     const ids = getDraggedIds(e);
-    setDragOverTarget(null);
-    setDraggingProjectIds([]);
+    resetDragState();
     if (ids.length === 0) return;
-    await onBulkMoveProjectsToFolder(ids, folder.id);
+    const existingInFolder = ownedProjects.filter(
+      (p) => p.folderId === folder.id && !ids.includes(p.id)
+    );
+    const draggedObjs = ids
+      .map((id) => ownedProjects.find((p) => p.id === id))
+      .filter((p): p is Project => Boolean(p));
+    const merged = [...existingInFolder, ...draggedObjs];
+    await onReorderProjects(
+      merged.map((p, idx) => ({ id: p.id, order: idx, folderId: folder.id }))
+    );
     if (folder.collapsed) {
       onToggleFolderCollapse(folder);
     }
@@ -299,10 +345,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
     e.preventDefault();
     e.stopPropagation();
     const ids = getDraggedIds(e);
-    setDragOverTarget(null);
-    setDraggingProjectIds([]);
+    resetDragState();
     if (ids.length === 0) return;
-    await onBulkMoveProjectsToFolder(ids, null);
+    const folderIdsSet = new Set(ownedFolders.map((f) => f.id));
+    const existingRoot = ownedProjects.filter(
+      (p) => (!p.folderId || !folderIdsSet.has(p.folderId)) && !ids.includes(p.id)
+    );
+    const draggedObjs = ids
+      .map((id) => ownedProjects.find((p) => p.id === id))
+      .filter((p): p is Project => Boolean(p));
+    const merged = [...draggedObjs, ...existingRoot];
+    await onReorderProjects(merged.map((p, idx) => ({ id: p.id, order: idx, folderId: null })));
   };
 
   const renderProjectIcon = (proj: Project) =>
@@ -799,10 +852,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 const rootProjects = ownedProjects.filter(
                   (p) => !p.folderId || !folderIdsSet.has(p.folderId)
                 );
+                const hasDraggedProjectInFolder =
+                  draggingType === 'project' &&
+                  draggingProjectIds.some((id) => {
+                    const p = ownedProjects.find((x) => x.id === id);
+                    return Boolean(p?.folderId && folderIdsSet.has(p.folderId));
+                  });
 
                 const renderOwnedProject = (proj: Project, nested = false) => {
                   const active = isNavActive({ type: 'project', projectId: proj.id });
                   const isProjSelected = selectedProjectIds.has(proj.id);
+                  const isIndicatorBefore =
+                    dropIndicator?.type === 'project' &&
+                    dropIndicator.id === proj.id &&
+                    dropIndicator.position === 'before';
+                  const isIndicatorAfter =
+                    dropIndicator?.type === 'project' &&
+                    dropIndicator.id === proj.id &&
+                    dropIndicator.position === 'after';
 
                   const openOwnedCtx = (x: number, y: number) => {
                     const ctxItems: ContextMenuItem[] = [
@@ -882,22 +949,87 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   };
 
                   return (
-                    <div key={proj.id} className={`relative ${nested ? 'pl-4' : ''}`}>
+                    <div
+                      key={proj.id}
+                      onDragOver={(e) => {
+                        if (draggingType !== 'project' || draggingProjectIds.includes(proj.id)) {
+                          return;
+                        }
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const position: 'before' | 'after' =
+                          e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                        setDragOverTarget(null);
+                        setDropIndicator({ type: 'project', id: proj.id, position });
+                      }}
+                      onDragLeave={(e) => {
+                        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+                          if (dropIndicator?.type === 'project' && dropIndicator.id === proj.id) {
+                            setDropIndicator(null);
+                          }
+                        }
+                      }}
+                      onDrop={async (e) => {
+                        if (draggingType !== 'project') return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        const ids = getDraggedIds(e);
+                        const pos =
+                          dropIndicator?.type === 'project' && dropIndicator.id === proj.id
+                            ? dropIndicator.position
+                            : 'after';
+                        resetDragState();
+                        if (ids.length === 0 || ids.includes(proj.id)) return;
+                        const targetFolderId =
+                          proj.folderId && folderIdsSet.has(proj.folderId) ? proj.folderId : null;
+                        const targetGroup = ownedProjects.filter(
+                          (p) =>
+                            ((p.folderId && folderIdsSet.has(p.folderId) ? p.folderId : null) ===
+                              targetFolderId) &&
+                            !ids.includes(p.id)
+                        );
+                        const targetIdx = targetGroup.findIndex((p) => p.id === proj.id);
+                        if (targetIdx === -1) return;
+                        const draggedObjs = ids
+                          .map((id) => ownedProjects.find((p) => p.id === id))
+                          .filter((p): p is Project => Boolean(p));
+                        targetGroup.splice(
+                          pos === 'after' ? targetIdx + 1 : targetIdx,
+                          0,
+                          ...draggedObjs
+                        );
+                        await onReorderProjects(
+                          targetGroup.map((p, idx) => ({
+                            id: p.id,
+                            order: idx,
+                            folderId: targetFolderId,
+                          }))
+                        );
+                      }}
+                      className={`relative ${nested ? 'pl-4' : ''}`}
+                    >
+                      {isIndicatorBefore && (
+                        <div className="pointer-events-none absolute top-0 right-1 left-1 z-10 h-0.5 rounded-full bg-[#DC4C3E]" />
+                      )}
+                      {isIndicatorAfter && (
+                        <div className="pointer-events-none absolute right-1 bottom-0 left-1 z-10 h-0.5 rounded-full bg-[#DC4C3E]" />
+                      )}
                       <SidebarProjectRow
                         draggable
                         onDragStart={(e) => {
+                          e.stopPropagation();
                           const ids = isProjSelected ? selectedIdsArray : [proj.id];
+                          setDraggingType('project');
                           setDraggingProjectIds(ids);
+                          setDraggingFolderId(null);
                           e.dataTransfer.effectAllowed = 'move';
                           e.dataTransfer.setData(
                             'application/x-taskflow-projects',
                             JSON.stringify(ids)
                           );
                         }}
-                        onDragEnd={() => {
-                          setDraggingProjectIds([]);
-                          setDragOverTarget(null);
-                        }}
+                        onDragEnd={resetDragState}
                         onClick={(e) => {
                           if (e.ctrlKey || e.metaKey) {
                             e.preventDefault();
@@ -1022,6 +1154,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         0
                       );
                       const isFolderOver = dragOverTarget === `folder:${folder.id}`;
+                      const isFolderBefore =
+                        dropIndicator?.type === 'folder' &&
+                        dropIndicator.id === folder.id &&
+                        dropIndicator.position === 'before';
+                      const isFolderAfter =
+                        dropIndicator?.type === 'folder' &&
+                        dropIndicator.id === folder.id &&
+                        dropIndicator.position === 'after';
 
                       const openFolderCtx = (x: number, y: number) => {
                         const ctxItems: ContextMenuItem[] = [
@@ -1068,22 +1208,57 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         <div
                           key={folder.id}
                           onDragOver={(e) => {
-                            if (draggingProjectIds.length === 0) return;
-                            e.preventDefault();
-                            e.stopPropagation();
-                            setDragOverTarget(`folder:${folder.id}`);
+                            if (draggingType === 'folder') {
+                              if (draggingFolderId === folder.id) return;
+                              e.preventDefault();
+                              e.stopPropagation();
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              const position: 'before' | 'after' =
+                                e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                              setDragOverTarget(null);
+                              setDropIndicator({ type: 'folder', id: folder.id, position });
+                              return;
+                            }
+                            if (draggingType === 'project' && draggingProjectIds.length > 0) {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setDropIndicator(null);
+                              setDragOverTarget(`folder:${folder.id}`);
+                            }
                           }}
                           onDragLeave={(e) => {
                             if (!e.currentTarget.contains(e.relatedTarget as Node)) {
                               if (isFolderOver) setDragOverTarget(null);
+                              if (
+                                dropIndicator?.type === 'folder' &&
+                                dropIndicator.id === folder.id
+                              ) {
+                                setDropIndicator(null);
+                              }
                             }
                           }}
                           onDrop={(e) => void handleDropToFolder(e, folder)}
-                          className={`space-y-0.5 rounded-xl transition-colors ${
+                          className={`relative space-y-0.5 rounded-xl transition-colors ${
                             isFolderOver ? 'bg-[#246FE0]/12 ring-2 ring-[#246FE0]/50' : ''
                           }`}
                         >
+                          {isFolderBefore && (
+                            <div className="pointer-events-none absolute top-0 right-1 left-1 z-10 h-0.5 rounded-full bg-[#DC4C3E]" />
+                          )}
+                          {isFolderAfter && (
+                            <div className="pointer-events-none absolute right-1 bottom-0 left-1 z-10 h-0.5 rounded-full bg-[#DC4C3E]" />
+                          )}
                           <SidebarProjectRow
+                            draggable
+                            onDragStart={(e) => {
+                              e.stopPropagation();
+                              setDraggingType('folder');
+                              setDraggingFolderId(folder.id);
+                              setDraggingProjectIds([]);
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('application/x-taskflow-folder', folder.id);
+                            }}
+                            onDragEnd={resetDragState}
                             onClick={() => onToggleFolderCollapse(folder)}
                             onOpenContext={openFolderCtx}
                             className="group flex w-full items-center justify-between rounded-lg px-2.5 py-2.5 text-[14px] font-semibold text-[#444444] transition-colors hover:bg-[#F2EFEA] md:py-2 md:text-[13px] dark:text-[#CCCCCC] dark:hover:bg-[#303030]"
@@ -1129,6 +1304,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         </div>
                       );
                     })}
+
+                    {hasDraggedProjectInFolder && (
+                      <div
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setDropIndicator(null);
+                          setDragOverTarget('no-folder');
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverTarget === 'no-folder') setDragOverTarget(null);
+                        }}
+                        onDrop={(e) => void handleDropToRoot(e)}
+                        className={`my-1.5 rounded-lg border border-dashed px-2.5 py-2 text-center text-[11px] font-medium transition-colors ${
+                          dragOverTarget === 'no-folder'
+                            ? 'border-[#DC4C3E] bg-[#DC4C3E]/15 text-[#DC4C3E] dark:text-[#FF8A80]'
+                            : 'border-[#CCCCCC] bg-[#F7F5F2] text-[#666666] dark:border-[#444444] dark:bg-[#2C2C2C] dark:text-[#AAAAAA]'
+                        }`}
+                      >
+                        Nessuna cartella · Rilascia qui
+                      </div>
+                    )}
 
                     {rootProjects.map((proj) => renderOwnedProject(proj, false))}
                   </>

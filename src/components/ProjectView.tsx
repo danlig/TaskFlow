@@ -44,8 +44,10 @@ import {
   Tag,
   Timer,
   Trash2,
+  UserCheck,
   Users,
 } from 'lucide-react';
+import { useAuthSync } from '../context/AuthSyncContext';
 import { useContextMenu, useLongPress, type ContextMenuItem } from '../context/ContextMenuContext';
 import { usePomodoro } from '../context/PomodoroContext';
 import { useTaskSelection } from '../context/TaskSelectionContext';
@@ -65,6 +67,7 @@ import {
   updateTask,
 } from '../db/database';
 import {
+  isCollaborativeProject,
   PRIORITY_CONFIG,
   type KanbanStatus,
   type Label,
@@ -150,8 +153,46 @@ function getWeekDaysFromToday(todayISO: string): string[] {
   return Array.from({ length: 7 }, (_, i) => addDaysISO(monday, i));
 }
 
+const PRIORITY_SORT_STORAGE_KEY = 'taskflow_priority_sort_v1';
+
+function loadPrioritySortMap(): Record<string, boolean> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(PRIORITY_SORT_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return {};
+    const clean: Record<string, boolean> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v === true) clean[k] = true;
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function savePrioritySortMap(map: Record<string, boolean>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(PRIORITY_SORT_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function sortTasksByPriority(list: Task[]): Task[] {
+  return [...list].sort(
+    (a, b) =>
+      a.priority - b.priority ||
+      (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999') ||
+      a.order - b.order
+  );
+}
+
 const SortableListTask: React.FC<{
   task: Task;
+  project: Project;
   labels: Label[];
   subtaskStats?: { total: number; completed: number };
   readOnly?: boolean;
@@ -161,6 +202,7 @@ const SortableListTask: React.FC<{
   onDelete: (task: Task) => void;
 }> = ({
   task,
+  project,
   labels,
   subtaskStats,
   readOnly = false,
@@ -185,6 +227,7 @@ const SortableListTask: React.FC<{
     <div ref={setNodeRef} style={style}>
       <TaskItem
         task={task}
+        project={project}
         labels={labels}
         subtaskStats={subtaskStats}
         readOnly={readOnly}
@@ -200,6 +243,7 @@ const SortableListTask: React.FC<{
 
 const BoardCard: React.FC<{
   task: Task;
+  project?: Project;
   labels: Label[];
   subtaskStats?: { total: number; completed: number };
   readOnly?: boolean;
@@ -210,6 +254,7 @@ const BoardCard: React.FC<{
   isOverlay?: boolean;
 }> = ({
   task,
+  project,
   labels,
   subtaskStats,
   readOnly = false,
@@ -219,11 +264,14 @@ const BoardCard: React.FC<{
   onDeleteTask,
   isOverlay,
 }) => {
+  const { user: currentUser } = useAuthSync();
   const { openContextMenu } = useContextMenu();
   const { startForTask } = usePomodoro();
   const { isSelected, toggleSelect, selectedIds, selectionCount, clearSelection } = useTaskSelection();
   const { showToast } = useToast();
   const selected = !isOverlay && isSelected(task.id);
+  const isCollaborative = isCollaborativeProject(project);
+  const projectMembers = project?.members ?? [];
 
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: task.id,
@@ -337,6 +385,39 @@ const BoardCard: React.FC<{
           );
         }
 
+        if (isCollaborative && projectMembers.length > 0) {
+          items.push(
+            { type: 'divider', id: 'div-assign' },
+            {
+              type: 'row',
+              id: 'assign-card',
+              label: 'Assegna a',
+              actions: [
+                {
+                  id: 'none',
+                  label: 'Nessuno',
+                  active: !task.assignedToUserId,
+                  onSelect: () =>
+                    void updateTask(task.id, {
+                      assignedToUserId: null,
+                      assignedToUsername: null,
+                    }),
+                },
+                ...projectMembers.map((m) => ({
+                  id: m.userId,
+                  label: `@${m.username}`,
+                  active: task.assignedToUserId === m.userId,
+                  onSelect: () =>
+                    void updateTask(task.id, {
+                      assignedToUserId: m.userId,
+                      assignedToUsername: m.username,
+                    }),
+                })),
+              ],
+            }
+          );
+        }
+
         items.push(
           { type: 'divider', id: 'div-actions' },
           {
@@ -369,9 +450,11 @@ const BoardCard: React.FC<{
     [
       clearSelection,
       currentCol,
+      isCollaborative,
       onDeleteTask,
       onOpenDetail,
       openContextMenu,
+      projectMembers,
       readOnly,
       selected,
       selectedIds,
@@ -458,7 +541,8 @@ const BoardCard: React.FC<{
       {(task.dueDate ||
         task.priority < 4 ||
         (subtaskStats && subtaskStats.total > 0) ||
-        taskLabels.length > 0) && (
+        taskLabels.length > 0 ||
+        (isCollaborative && (task.assignedToUsername || task.createdByUsername))) && (
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px]">
           {task.dueDate && (
             <span
@@ -505,6 +589,25 @@ const BoardCard: React.FC<{
               {lbl.name}
             </span>
           ))}
+
+          {isCollaborative && task.assignedToUsername && (
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 font-medium ${
+                currentUser?.id && task.assignedToUserId === currentUser.id
+                  ? 'bg-[#DC4C3E]/15 text-[#DC4C3E] dark:text-[#FF8A80]'
+                  : 'bg-[#246FE0]/12 text-[#246FE0] dark:text-[#6EA8FF]'
+              }`}
+              title={`Assegnata a @${task.assignedToUsername}`}
+            >
+              <UserCheck className="h-2.5 w-2.5" />@{task.assignedToUsername}
+            </span>
+          )}
+
+          {isCollaborative && task.createdByUsername && (
+            <span className="text-[10px] text-[#888888] dark:text-[#999999]">
+              da @{task.createdByUsername}
+            </span>
+          )}
         </div>
       )}
     </div>
@@ -543,13 +646,45 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   onOpenDetail,
   onDeleteTask,
 }) => {
+  const { user: currentUser } = useAuthSync();
   const { openContextMenu } = useContextMenu();
   const { showToast } = useToast();
   const isShared = Boolean(project.shareRole && project.shareRole !== 'owner');
+  const isCollaborative = isCollaborativeProject(project);
+  const projectMembers = project.members ?? [];
   const isReadOnly = project.shareRole === 'viewer';
 
+  const [assigneeFilter, setAssigneeFilter] = useState<'all' | 'me' | 'unassigned' | string>('all');
   const [boardGroupBy, setBoardGroupBy] = useState<BoardGroupBy>('section');
-  const [doneSortByPriority, setDoneSortByPriority] = useState(false);
+  const [prioritySortMap, setPrioritySortMap] = useState<Record<string, boolean>>(() =>
+    loadPrioritySortMap()
+  );
+
+  const setPrioritySortFlag = useCallback((sortKey: string, enabled: boolean) => {
+    setPrioritySortMap((prev) => {
+      const next = { ...prev };
+      if (enabled) {
+        next[sortKey] = true;
+      } else {
+        delete next[sortKey];
+      }
+      savePrioritySortMap(next);
+      return next;
+    });
+  }, []);
+
+  const listSortKey = useCallback(
+    (sectionId: string | null) => `${project.id}:list:${sectionId ?? 'none'}`,
+    [project.id]
+  );
+  const workflowSortKey = useCallback(
+    (status: KanbanStatus) => `${project.id}:workflow:${status}`,
+    [project.id]
+  );
+  const boardSortKey = useCallback(
+    (colId: string) => `${project.id}:board:${boardGroupBy}:${colId}`,
+    [boardGroupBy, project.id]
+  );
   const [addingSection, setAddingSection] = useState(false);
   const [newSectionName, setNewSectionName] = useState('');
   const [addingInSection, setAddingInSection] = useState<string | null | undefined>(undefined);
@@ -576,10 +711,21 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     [sections, project.id]
   );
 
-  const allTopProjectTasks = useMemo(
-    () => tasks.filter((t) => t.parentId === null && t.projectId === project.id),
-    [tasks, project.id]
-  );
+  React.useEffect(() => {
+    setAssigneeFilter('all');
+  }, [project.id]);
+
+  const allTopProjectTasks = useMemo(() => {
+    const base = tasks.filter((t) => t.parentId === null && t.projectId === project.id);
+    if (!isCollaborative || assigneeFilter === 'all') return base;
+    if (assigneeFilter === 'me') {
+      return currentUser?.id ? base.filter((t) => t.assignedToUserId === currentUser.id) : [];
+    }
+    if (assigneeFilter === 'unassigned') {
+      return base.filter((t) => !t.assignedToUserId);
+    }
+    return base.filter((t) => t.assignedToUserId === assigneeFilter);
+  }, [assigneeFilter, currentUser?.id, isCollaborative, project.id, tasks]);
 
   const activeProjectTasks = useMemo(
     () =>
@@ -606,8 +752,13 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       const key = t.sectionId && map.has(t.sectionId) ? t.sectionId : null;
       map.get(key)!.push(t);
     }
+    for (const [secId, list] of map.entries()) {
+      if (prioritySortMap[listSortKey(secId)]) {
+        map.set(secId, sortTasksByPriority(list));
+      }
+    }
     return map;
-  }, [activeProjectTasks, projectSections]);
+  }, [activeProjectTasks, listSortKey, prioritySortMap, projectSections]);
 
   const tasksByWorkflowCol = useMemo(() => {
     const map: Record<KanbanStatus, Task[]> = {
@@ -618,9 +769,13 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     for (const t of allTopProjectTasks) {
       map[resolveTaskWorkflowColumn(t)].push(t);
     }
-    map.todo.sort((a, b) => a.order - b.order);
-    map.in_progress.sort((a, b) => a.order - b.order);
-    if (doneSortByPriority) {
+    map.todo = prioritySortMap[workflowSortKey('todo')]
+      ? sortTasksByPriority(map.todo)
+      : map.todo.sort((a, b) => a.order - b.order);
+    map.in_progress = prioritySortMap[workflowSortKey('in_progress')]
+      ? sortTasksByPriority(map.in_progress)
+      : map.in_progress.sort((a, b) => a.order - b.order);
+    if (prioritySortMap[workflowSortKey('done')]) {
       map.done.sort(
         (a, b) =>
           a.priority - b.priority ||
@@ -631,25 +786,24 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       map.done.sort((a, b) => (b.completedAt ?? 0) - (a.completedAt ?? 0));
     }
     return map;
-  }, [allTopProjectTasks, doneSortByPriority]);
+  }, [allTopProjectTasks, prioritySortMap, workflowSortKey]);
 
   const todayISO = getTodayISO();
   const weekDays = useMemo(() => getWeekDaysFromToday(todayISO), [todayISO]);
 
   // Dynamic Board View columns (grouped by user-chosen attribute)
   const dynamicBoardColumns: DynamicBoardColumn[] = useMemo(() => {
+    let cols: DynamicBoardColumn[];
     if (boardGroupBy === 'priority') {
-      return ([1, 2, 3, 4] as Priority[]).map((p) => ({
+      cols = ([1, 2, 3, 4] as Priority[]).map((p) => ({
         colId: `prio:${p}`,
         title: PRIORITY_CONFIG[p].label,
         dotColor: PRIORITY_CONFIG[p].color,
         tasks: activeProjectTasks.filter((t) => t.priority === p),
         defaultPriority: p,
       }));
-    }
-
-    if (boardGroupBy === 'label') {
-      const cols: DynamicBoardColumn[] = [
+    } else if (boardGroupBy === 'label') {
+      cols = [
         {
           colId: 'lbl:none',
           title: 'Senza etichetta',
@@ -665,12 +819,9 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           defaultLabelIds: [l.id],
         })),
       ];
-      return cols;
-    }
-
-    if (boardGroupBy === 'weekday') {
+    } else if (boardGroupBy === 'weekday') {
       const weekSet = new Set(weekDays);
-      return [
+      cols = [
         {
           colId: 'day:none',
           title: 'Senza data / Altro',
@@ -689,26 +840,42 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           };
         }),
       ];
+    } else {
+      // Default: 'section'
+      cols = [
+        {
+          colId: 'col:none',
+          title: projectSections.length > 0 ? 'Senza sezione' : 'Attività',
+          section: undefined,
+          tasks: tasksBySection.get(null) ?? [],
+          defaultSectionId: null,
+        },
+        ...projectSections.map((s) => ({
+          colId: getColumnId(s.id),
+          title: s.name,
+          section: s,
+          tasks: tasksBySection.get(s.id) ?? [],
+          defaultSectionId: s.id,
+        })),
+      ];
     }
 
-    // Default: 'section'
-    return [
-      {
-        colId: 'col:none',
-        title: projectSections.length > 0 ? 'Senza sezione' : 'Attività',
-        section: undefined,
-        tasks: tasksBySection.get(null) ?? [],
-        defaultSectionId: null,
-      },
-      ...projectSections.map((s) => ({
-        colId: getColumnId(s.id),
-        title: s.name,
-        section: s,
-        tasks: tasksBySection.get(s.id) ?? [],
-        defaultSectionId: s.id,
-      })),
-    ];
-  }, [activeProjectTasks, boardGroupBy, labels, projectSections, tasksBySection, todayISO, weekDays]);
+    return cols.map((col) =>
+      prioritySortMap[boardSortKey(col.colId)]
+        ? { ...col, tasks: sortTasksByPriority(col.tasks) }
+        : col
+    );
+  }, [
+    activeProjectTasks,
+    boardGroupBy,
+    boardSortKey,
+    labels,
+    prioritySortMap,
+    projectSections,
+    tasksBySection,
+    todayISO,
+    weekDays,
+  ]);
 
   const activeDragTask = activeDragId
     ? allTopProjectTasks.find((t) => t.id === activeDragId) ?? null
@@ -749,6 +916,12 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         const oldIdx = list.findIndex((t) => t.id === activeId);
         const newIdx = overTask ? list.findIndex((t) => t.id === overId) : list.length - 1;
         if (oldIdx === -1 || newIdx === -1 || oldIdx === newIdx) return;
+
+        const wfKey = workflowSortKey(sourceCol);
+        if (prioritySortMap[wfKey]) {
+          setPrioritySortFlag(wfKey, false);
+          showToast({ message: 'Ordinamento automatico per priorità disattivato' });
+        }
 
         const reordered = arrayMove(list, oldIdx, newIdx);
         await reorderTasks(reordered.map((t, idx) => ({ id: t.id, order: idx })));
@@ -791,6 +964,13 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         const oldIdx = list.findIndex((t) => t.id === activeId);
         const newIdx = overTask ? list.findIndex((t) => t.id === overId) : list.length - 1;
         if (oldIdx === -1 || newIdx === -1 || oldIdx === newIdx) return;
+
+        const bKey = boardSortKey(sourceCol.colId);
+        if (prioritySortMap[bKey]) {
+          setPrioritySortFlag(bKey, false);
+          showToast({ message: 'Ordinamento automatico per priorità disattivato' });
+        }
+
         const reordered = arrayMove(list, oldIdx, newIdx);
         await reorderTasks(reordered.map((t, idx) => ({ id: t.id, order: idx })));
       } else {
@@ -859,6 +1039,12 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
       const newIdx = overTask ? list.findIndex((t) => t.id === overId) : list.length - 1;
       if (oldIdx === -1 || newIdx === -1 || oldIdx === newIdx) return;
 
+      const lKey = listSortKey(sourceSecId);
+      if (prioritySortMap[lKey]) {
+        setPrioritySortFlag(lKey, false);
+        showToast({ message: 'Ordinamento automatico per priorità disattivato' });
+      }
+
       const reordered = arrayMove(list, oldIdx, newIdx);
       await reorderTasks(
         reordered.map((t, index) => ({ id: t.id, order: index, sectionId: sourceSecId }))
@@ -907,32 +1093,29 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   };
 
   const handleSortGroupByPriority = async (
+    sortKey: string,
     groupTasks: Task[],
     groupLabel: string,
     isWorkflowDone = false
   ) => {
     if (isReadOnly) return;
-    if (isWorkflowDone) {
-      setDoneSortByPriority((prev) => !prev);
+    const isActive = Boolean(prioritySortMap[sortKey]);
+    if (isActive) {
+      setPrioritySortFlag(sortKey, false);
       showToast({
-        message: !doneSortByPriority
-          ? `"${groupLabel}" ordinata per priorità`
-          : `"${groupLabel}" ordinata per data di completamento`,
+        message: isWorkflowDone
+          ? `"${groupLabel}" ordinata per data di completamento`
+          : `Ordinamento automatico per priorità disattivato su "${groupLabel}"`,
       });
       return;
     }
-    if (groupTasks.length < 2) {
-      showToast({ message: `"${groupLabel}": servono almeno 2 attività per ordinare` });
-      return;
+
+    setPrioritySortFlag(sortKey, true);
+    if (!isWorkflowDone && groupTasks.length >= 2) {
+      const sorted = sortTasksByPriority(groupTasks);
+      await reorderTasks(sorted.map((t, idx) => ({ id: t.id, order: idx })));
     }
-    const sorted = [...groupTasks].sort(
-      (a, b) =>
-        a.priority - b.priority ||
-        (a.dueDate ?? '9999').localeCompare(b.dueDate ?? '9999') ||
-        a.order - b.order
-    );
-    await reorderTasks(sorted.map((t, idx) => ({ id: t.id, order: idx })));
-    showToast({ message: `"${groupLabel}" ordinata per priorità (P1 → P4)` });
+    showToast({ message: `"${groupLabel}" ordinata per priorità (P1 → P4) · Fisso` });
   };
 
   const openSectionMenu = (
@@ -952,13 +1135,17 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     ];
 
     if (!isReadOnly) {
+      const sKey = listSortKey(col.id);
+      const isSortActive = Boolean(prioritySortMap[sKey]);
       items.push(
         {
           type: 'action',
           id: 'sort-sec-prio',
-          label: 'Ordina per priorità (P1 → P4)',
-          icon: <ArrowUpDown className="h-3.5 w-3.5" />,
-          onSelect: () => void handleSortGroupByPriority(colTasks, col.title),
+          label: isSortActive
+            ? 'Disattiva ordina per priorità (fisso)'
+            : 'Ordina per priorità (fisso P1 → P4)',
+          icon: <ArrowUpDown className={`h-3.5 w-3.5 ${isSortActive ? 'text-[#DC4C3E]' : ''}`} />,
+          onSelect: () => void handleSortGroupByPriority(sKey, colTasks, col.title),
         },
         {
           type: 'action',
@@ -1038,15 +1225,19 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
           onSelect: () => void handleCompleteAllInProgress(),
         });
       }
+      const wfKey = workflowSortKey(col.status);
+      const isWfSortActive = Boolean(prioritySortMap[wfKey]);
       items.push({
         type: 'action',
         id: 'sort-wf-prio',
-        label:
-          col.status === 'done' && doneSortByPriority
+        label: isWfSortActive
+          ? col.status === 'done'
             ? 'Ordina per completamento'
-            : 'Ordina per priorità (P1 → P4)',
-        icon: <ArrowUpDown className="h-3.5 w-3.5" />,
-        onSelect: () => void handleSortGroupByPriority(colTasks, col.title, col.status === 'done'),
+            : 'Disattiva ordina per priorità (fisso)'
+          : 'Ordina per priorità (fisso P1 → P4)',
+        icon: <ArrowUpDown className={`h-3.5 w-3.5 ${isWfSortActive ? 'text-[#DC4C3E]' : ''}`} />,
+        onSelect: () =>
+          void handleSortGroupByPriority(wfKey, colTasks, col.title, col.status === 'done'),
       });
       if (col.status !== 'done') {
         items.push({
@@ -1074,13 +1265,17 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
     ];
 
     if (!isReadOnly) {
+      const bKey = boardSortKey(col.colId);
+      const isBoardSortActive = Boolean(prioritySortMap[bKey]);
       items.push(
         {
           type: 'action',
           id: 'sort-board-prio',
-          label: 'Ordina per priorità (P1 → P4)',
-          icon: <ArrowUpDown className="h-3.5 w-3.5" />,
-          onSelect: () => void handleSortGroupByPriority(col.tasks, col.title),
+          label: isBoardSortActive
+            ? 'Disattiva ordina per priorità (fisso)'
+            : 'Ordina per priorità (fisso P1 → P4)',
+          icon: <ArrowUpDown className={`h-3.5 w-3.5 ${isBoardSortActive ? 'text-[#DC4C3E]' : ''}`} />,
+          onSelect: () => void handleSortGroupByPriority(bKey, col.tasks, col.title),
         },
         {
           type: 'action',
@@ -1181,6 +1376,27 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isCollaborative && projectMembers.length > 0 && (
+            <div className="inline-flex items-center gap-1 rounded-lg border border-[#E5E5E5] bg-white px-2 py-1 text-xs dark:border-[#333333] dark:bg-[#262626]">
+              <UserCheck className="h-3.5 w-3.5 text-[#246FE0]" />
+              <select
+                value={assigneeFilter}
+                onChange={(e) => setAssigneeFilter(e.target.value)}
+                aria-label="Filtra per assegnatario"
+                className="bg-transparent text-xs font-medium text-[#202020] outline-none dark:bg-[#262626] dark:text-[#EDEDED]"
+              >
+                <option value="all">Tutti</option>
+                {currentUser && <option value="me">Assegnate a me</option>}
+                <option value="unassigned">Non assegnate</option>
+                {projectMembers.map((m) => (
+                  <option key={m.userId} value={m.userId}>
+                    @{m.username}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           {!isShared && canShare && !project.isInbox && onShareProject && (
             <button
               type="button"
@@ -1334,16 +1550,28 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                             <ClipboardCopy className="h-3.5 w-3.5" />
                           </button>
                         )}
-                        {!isReadOnly && colTasks.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => void handleSortGroupByPriority(colTasks, col.title)}
-                            className="rounded p-1.5 text-[#999999] opacity-100 hover:text-[#DC4C3E] md:p-1 md:opacity-0 md:group-hover:opacity-100"
-                            title="Ordina sezione per priorità (P1 → P4)"
-                          >
-                            <ArrowUpDown className="h-3.5 w-3.5" />
-                          </button>
-                        )}
+                        {!isReadOnly && (colTasks.length > 1 || Boolean(prioritySortMap[listSortKey(col.id)])) && (() => {
+                          const sKey = listSortKey(col.id);
+                          const isSortActive = Boolean(prioritySortMap[sKey]);
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => void handleSortGroupByPriority(sKey, colTasks, col.title)}
+                              className={`rounded p-1.5 md:p-1 ${
+                                isSortActive
+                                  ? 'bg-[#DC4C3E]/12 text-[#DC4C3E] ring-1 ring-[#DC4C3E]/30 opacity-100 dark:bg-[#DC4C3E]/20 dark:text-[#FF7A6E]'
+                                  : 'text-[#999999] opacity-100 hover:text-[#DC4C3E] md:opacity-0 md:group-hover:opacity-100'
+                              }`}
+                              title={
+                                isSortActive
+                                  ? 'Ordinamento automatico per priorità attivo (clicca per disattivare)'
+                                  : 'Ordina sezione per priorità (fisso P1 → P4)'
+                              }
+                            >
+                              <ArrowUpDown className="h-3.5 w-3.5" />
+                            </button>
+                          );
+                        })()}
                         {!isReadOnly && col.section && (
                           <button
                             type="button"
@@ -1386,6 +1614,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                             <SortableListTask
                               key={task.id}
                               task={task}
+                              project={project}
                               labels={labels}
                               readOnly={isReadOnly}
                               subtaskStats={subtaskStatsByParent.get(task.id)}
@@ -1525,26 +1754,35 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           <ClipboardCopy className="h-3.5 w-3.5" />
                         </button>
                       )}
-                      {!isReadOnly && colTasks.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void handleSortGroupByPriority(
-                              colTasks,
-                              col.title,
-                              col.status === 'done'
-                            )
-                          }
-                          className={`rounded p-1 hover:bg-black/5 dark:hover:bg-white/10 ${
-                            col.status === 'done' && doneSortByPriority
-                              ? 'text-[#DC4C3E]'
-                              : 'text-[#888888] hover:text-[#DC4C3E]'
-                          }`}
-                          title="Ordina colonna per priorità (P1 → P4)"
-                        >
-                          <ArrowUpDown className="h-3.5 w-3.5" />
-                        </button>
-                      )}
+                      {!isReadOnly && (colTasks.length > 1 || Boolean(prioritySortMap[workflowSortKey(col.status)])) && (() => {
+                        const wfKey = workflowSortKey(col.status);
+                        const isWfSortActive = Boolean(prioritySortMap[wfKey]);
+                        return (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleSortGroupByPriority(
+                                wfKey,
+                                colTasks,
+                                col.title,
+                                col.status === 'done'
+                              )
+                            }
+                            className={`rounded p-1 ${
+                              isWfSortActive
+                                ? 'bg-[#DC4C3E]/12 text-[#DC4C3E] ring-1 ring-[#DC4C3E]/30 dark:bg-[#DC4C3E]/20 dark:text-[#FF7A6E]'
+                                : 'text-[#888888] hover:bg-black/5 hover:text-[#DC4C3E] dark:hover:bg-white/10'
+                            }`}
+                            title={
+                              isWfSortActive
+                                ? 'Ordinamento per priorità attivo (clicca per disattivare)'
+                                : 'Ordina colonna per priorità (fisso P1 → P4)'
+                            }
+                          >
+                            <ArrowUpDown className="h-3.5 w-3.5" />
+                          </button>
+                        );
+                      })()}
                     </div>
                   </div>
 
@@ -1557,6 +1795,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         <BoardCard
                           key={task.id}
                           task={task}
+                          project={project}
                           labels={labels}
                           readOnly={isReadOnly}
                           showWorkflowActions
@@ -1644,16 +1883,30 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                           <ClipboardCopy className="h-3.5 w-3.5" />
                         </button>
                       )}
-                      {!isReadOnly && col.tasks.length > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => void handleSortGroupByPriority(col.tasks, col.title)}
-                          className="rounded p-1 text-[#888888] hover:bg-black/5 hover:text-[#DC4C3E] dark:hover:bg-white/10"
-                          title="Ordina per priorità (P1 → P4)"
-                        >
-                          <ArrowUpDown className="h-3.5 w-3.5" />
-                        </button>
-                      )}
+                      {!isReadOnly && (col.tasks.length > 1 || Boolean(prioritySortMap[boardSortKey(col.colId)])) && (() => {
+                        const bKey = boardSortKey(col.colId);
+                        const isBoardSortActive = Boolean(prioritySortMap[bKey]);
+                        return (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleSortGroupByPriority(bKey, col.tasks, col.title)
+                            }
+                            className={`rounded p-1 ${
+                              isBoardSortActive
+                                ? 'bg-[#DC4C3E]/12 text-[#DC4C3E] ring-1 ring-[#DC4C3E]/30 dark:bg-[#DC4C3E]/20 dark:text-[#FF7A6E]'
+                                : 'text-[#888888] hover:bg-black/5 hover:text-[#DC4C3E] dark:hover:bg-white/10'
+                            }`}
+                            title={
+                              isBoardSortActive
+                                ? 'Ordinamento per priorità attivo (clicca per disattivare)'
+                                : 'Ordina per priorità (fisso P1 → P4)'
+                            }
+                          >
+                            <ArrowUpDown className="h-3.5 w-3.5" />
+                          </button>
+                        );
+                      })()}
                       {col.section && !isReadOnly && (
                         <button
                           type="button"
@@ -1676,6 +1929,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
                         <BoardCard
                           key={task.id}
                           task={task}
+                          project={project}
                           labels={labels}
                           readOnly={isReadOnly}
                           subtaskStats={subtaskStatsByParent.get(task.id)}
@@ -1787,6 +2041,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             <div className="w-[280px]">
               <BoardCard
                 task={activeDragTask}
+                project={project}
                 labels={labels}
                 subtaskStats={subtaskStatsByParent.get(activeDragTask.id)}
                 onToggleComplete={() => {}}

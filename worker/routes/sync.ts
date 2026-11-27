@@ -114,6 +114,10 @@ interface DbTaskRow {
   sort_order: number;
   kanban_status: 'todo' | 'in_progress' | 'done' | null;
   estimated_minutes: number | null;
+  created_by_user_id: string | null;
+  created_by_username: string | null;
+  assigned_to_user_id: string | null;
+  assigned_to_username: string | null;
   created_at: number;
   updated_at: number;
   deleted_at: number | null;
@@ -212,7 +216,8 @@ function buildUpsertStatement(
   seq: number,
   rawItem: unknown,
   now: number,
-  useLww: boolean
+  useLww: boolean,
+  actor: { id: string; username: string }
 ): D1PreparedStatement | null {
   if (!isRecord(rawItem)) return null;
   const entityType = rawItem.entityType;
@@ -418,12 +423,34 @@ function buildUpsertStatement(
             : undefined;
       if (estimatedMinutes === undefined) return null;
 
+      const assignedToUserIdRes = validateNullableId(data.assignedToUserId);
+      if (!assignedToUserIdRes.ok) return null;
+      const assignedToUsername =
+        assignedToUserIdRes.value === null
+          ? null
+          : data.assignedToUsername === null || data.assignedToUsername === undefined
+            ? null
+            : validateString(data.assignedToUsername, 1, 64);
+
+      const createdByUserId = useLww
+        ? actor.id
+        : (validateNullableId(data.createdByUserId).ok
+            ? (validateNullableId(data.createdByUserId) as { ok: true; value: string | null }).value
+            : null);
+      const createdByUsername = useLww
+        ? actor.username
+        : (typeof data.createdByUsername === 'string' && data.createdByUsername.trim()
+            ? data.createdByUsername.trim().slice(0, 64)
+            : null);
+
       return env.DB.prepare(
         `INSERT INTO user_tasks (
            user_id, id, title, description, project_id, section_id, parent_id, priority,
            due_date, due_time, recurrence_json, label_ids_json, is_completed, completed_at,
-           sort_order, kanban_status, estimated_minutes, created_at, updated_at, sync_seq, deleted_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+           sort_order, kanban_status, estimated_minutes,
+           created_by_user_id, created_by_username, assigned_to_user_id, assigned_to_username,
+           created_at, updated_at, sync_seq, deleted_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
          ON CONFLICT(user_id, id) DO UPDATE SET
            title = excluded.title,
            description = excluded.description,
@@ -440,6 +467,10 @@ function buildUpsertStatement(
            sort_order = excluded.sort_order,
            kanban_status = excluded.kanban_status,
            estimated_minutes = excluded.estimated_minutes,
+           created_by_user_id = COALESCE(user_tasks.created_by_user_id, excluded.created_by_user_id),
+           created_by_username = COALESCE(user_tasks.created_by_username, excluded.created_by_username),
+           assigned_to_user_id = excluded.assigned_to_user_id,
+           assigned_to_username = excluded.assigned_to_username,
            updated_at = excluded.updated_at,
            sync_seq = excluded.sync_seq,
            deleted_at = NULL
@@ -462,6 +493,10 @@ function buildUpsertStatement(
         order,
         kanbanStatus,
         estimatedMinutes,
+        createdByUserId,
+        createdByUsername,
+        assignedToUserIdRes.value,
+        assignedToUsername,
         createdAt,
         updatedAt,
         seq
@@ -751,6 +786,8 @@ export async function handleSyncRoute(
       folderSharedSecRes,
       sharedTaskRes,
       folderSharedTaskRes,
+      memberProjectSharesRes,
+      memberFolderSharesRes,
     ] = await env.DB.batch([
       env.DB.prepare(
         `SELECT id, name, color, emoji, is_favorite, is_inbox, view_mode, board_layout, folder_id, sort_order, created_at, updated_at, deleted_at
@@ -762,7 +799,9 @@ export async function handleSyncRoute(
       ).bind(...bindParams),
       env.DB.prepare(
         `SELECT id, title, description, project_id, section_id, parent_id, priority, due_date, due_time,
-                recurrence_json, label_ids_json, is_completed, completed_at, sort_order, kanban_status, estimated_minutes, created_at, updated_at, deleted_at
+                recurrence_json, label_ids_json, is_completed, completed_at, sort_order, kanban_status, estimated_minutes,
+                created_by_user_id, created_by_username, assigned_to_user_id, assigned_to_username,
+                created_at, updated_at, deleted_at
          FROM user_tasks WHERE user_id = ? AND ${filterClause}`
       ).bind(...bindParams),
       env.DB.prepare(
@@ -859,7 +898,9 @@ export async function handleSyncRoute(
       env.DB.prepare(
         `SELECT t.user_id AS project_owner_id, t.id, t.title, t.description, t.project_id, t.section_id, t.parent_id,
                 t.priority, t.due_date, t.due_time, t.recurrence_json, t.label_ids_json,
-                t.is_completed, t.completed_at, t.sort_order, t.kanban_status, t.estimated_minutes, t.created_at, t.updated_at
+                t.is_completed, t.completed_at, t.sort_order, t.kanban_status, t.estimated_minutes,
+                t.created_by_user_id, t.created_by_username, t.assigned_to_user_id, t.assigned_to_username,
+                t.created_at, t.updated_at
          FROM project_shares ps
          INNER JOIN user_projects p
            ON p.user_id = ps.project_owner_id AND p.id = ps.project_id
@@ -872,7 +913,9 @@ export async function handleSyncRoute(
       env.DB.prepare(
         `SELECT t.user_id AS project_owner_id, t.id, t.title, t.description, t.project_id, t.section_id, t.parent_id,
                 t.priority, t.due_date, t.due_time, t.recurrence_json, t.label_ids_json,
-                t.is_completed, t.completed_at, t.sort_order, t.kanban_status, t.estimated_minutes, t.created_at, t.updated_at
+                t.is_completed, t.completed_at, t.sort_order, t.kanban_status, t.estimated_minutes,
+                t.created_by_user_id, t.created_by_username, t.assigned_to_user_id, t.assigned_to_username,
+                t.created_at, t.updated_at
          FROM folder_shares fs
          INNER JOIN user_folders f
            ON f.user_id = fs.folder_owner_id AND f.id = fs.folder_id
@@ -884,6 +927,54 @@ export async function handleSyncRoute(
            ON t.user_id = fs.folder_owner_id AND t.project_id = p.id
          WHERE fs.shared_with_user_id = ? AND f.deleted_at IS NULL AND p.deleted_at IS NULL AND p.is_inbox = 0 AND u.status = 'active' AND t.deleted_at IS NULL`
       ).bind(userId),
+      env.DB.prepare(
+        `SELECT ps.project_owner_id, ps.project_id, u.id AS user_id, u.username, ps.role
+         FROM project_shares ps
+         INNER JOIN users u ON u.id = ps.shared_with_user_id
+         WHERE u.status = 'active'
+           AND (
+             ps.project_owner_id = ?
+             OR EXISTS (
+               SELECT 1 FROM project_shares me
+               WHERE me.project_owner_id = ps.project_owner_id
+                 AND me.project_id = ps.project_id
+                 AND me.shared_with_user_id = ?
+             )
+             OR EXISTS (
+               SELECT 1 FROM user_projects p
+               INNER JOIN folder_shares mef
+                 ON mef.folder_owner_id = p.user_id AND mef.folder_id = p.folder_id
+               WHERE p.user_id = ps.project_owner_id
+                 AND p.id = ps.project_id
+                 AND p.folder_id IS NOT NULL
+                 AND p.deleted_at IS NULL
+                 AND mef.shared_with_user_id = ?
+             )
+           )`
+      ).bind(userId, userId, userId),
+      env.DB.prepare(
+        `SELECT fs.folder_owner_id AS project_owner_id, p.id AS project_id, u.id AS user_id, u.username, fs.role
+         FROM folder_shares fs
+         INNER JOIN user_folders f ON f.user_id = fs.folder_owner_id AND f.id = fs.folder_id
+         INNER JOIN user_projects p ON p.user_id = fs.folder_owner_id AND p.folder_id = fs.folder_id
+         INNER JOIN users u ON u.id = fs.shared_with_user_id
+         WHERE f.deleted_at IS NULL AND p.deleted_at IS NULL AND p.is_inbox = 0 AND u.status = 'active'
+           AND (
+             fs.folder_owner_id = ?
+             OR EXISTS (
+               SELECT 1 FROM folder_shares mef
+               WHERE mef.folder_owner_id = fs.folder_owner_id
+                 AND mef.folder_id = fs.folder_id
+                 AND mef.shared_with_user_id = ?
+             )
+             OR EXISTS (
+               SELECT 1 FROM project_shares me
+               WHERE me.project_owner_id = p.user_id
+                 AND me.project_id = p.id
+                 AND me.shared_with_user_id = ?
+             )
+           )`
+      ).bind(userId, userId, userId),
     ]);
 
     const sharedCounts: Record<string, number> = {};
@@ -1010,11 +1101,61 @@ export async function handleSyncRoute(
         order: r.sort_order,
         kanbanStatus: r.kanban_status ?? null,
         estimatedMinutes: r.estimated_minutes ?? null,
+        createdByUserId: r.created_by_user_id ?? null,
+        createdByUsername: r.created_by_username ?? null,
+        assignedToUserId: r.assigned_to_user_id ?? null,
+        assignedToUsername: r.assigned_to_username ?? null,
         createdAt: r.created_at,
         updatedAt: r.updated_at,
         deletedAt: null,
       };
     });
+
+    type ProjectMemberItem = { userId: string; username: string; role: 'owner' | ShareRole };
+    const projectMembersByProject = new Map<string, Map<string, ProjectMemberItem>>();
+    const ensureProjectMembersMap = (projectId: string, ownerId: string, ownerUsername: string) => {
+      let map = projectMembersByProject.get(projectId);
+      if (!map) {
+        map = new Map<string, ProjectMemberItem>();
+        map.set(ownerId, { userId: ownerId, username: ownerUsername, role: 'owner' });
+        projectMembersByProject.set(projectId, map);
+      }
+      return map;
+    };
+
+    const ownerNameByProjectId = new Map<string, { ownerId: string; ownerUsername: string }>();
+    for (const sp of sharedProjects) {
+      ownerNameByProjectId.set(sp.id, { ownerId: sp.ownerId, ownerUsername: sp.ownerUsername });
+      ensureProjectMembersMap(sp.id, sp.ownerId, sp.ownerUsername);
+    }
+
+    type RawMemberRow = {
+      project_owner_id: string;
+      project_id: string;
+      user_id: string;
+      username: string;
+      role: ShareRole;
+    };
+    for (const r of [
+      ...((memberProjectSharesRes.results ?? []) as RawMemberRow[]),
+      ...((memberFolderSharesRes.results ?? []) as RawMemberRow[]),
+    ]) {
+      const ownerInfo =
+        r.project_owner_id === userId
+          ? { ownerId: userId, ownerUsername: auth.user.username }
+          : ownerNameByProjectId.get(r.project_id);
+      if (!ownerInfo || ownerInfo.ownerId !== r.project_owner_id) continue;
+      const map = ensureProjectMembersMap(r.project_id, ownerInfo.ownerId, ownerInfo.ownerUsername);
+      const prev = map.get(r.user_id);
+      if (!prev || (prev.role === 'viewer' && r.role === 'editor')) {
+        map.set(r.user_id, { userId: r.user_id, username: r.username, role: r.role });
+      }
+    }
+
+    const projectMembers: Record<string, ProjectMemberItem[]> = {};
+    for (const [projId, memberMap] of projectMembersByProject.entries()) {
+      projectMembers[projId] = Array.from(memberMap.values());
+    }
 
     const projects = ((projRes.results ?? []) as unknown as DbProjectRow[]).map((r) => ({
       id: r.id,
@@ -1075,6 +1216,10 @@ export async function handleSyncRoute(
         order: r.sort_order,
         kanbanStatus: r.kanban_status ?? null,
         estimatedMinutes: r.estimated_minutes ?? null,
+        createdByUserId: r.created_by_user_id ?? null,
+        createdByUsername: r.created_by_username ?? null,
+        assignedToUserId: r.assigned_to_user_id ?? null,
+        assignedToUsername: r.assigned_to_username ?? null,
         createdAt: r.created_at,
         updatedAt: r.updated_at,
         deletedAt: r.deleted_at,
@@ -1177,6 +1322,7 @@ export async function handleSyncRoute(
         habitCheckIns,
         sharedCounts,
         sharedFolderCounts,
+        projectMembers,
         shared: {
           projects: sharedProjects,
           sections: sharedSections,
@@ -1334,7 +1480,10 @@ export async function handleSyncRoute(
       }
 
       const seq = await getSeqForOwner(targetOwnerId);
-      const stmt = buildUpsertStatement(env, targetOwnerId, seq, rawItem, now, true);
+      const stmt = buildUpsertStatement(env, targetOwnerId, seq, rawItem, now, true, {
+        id: auth.user.id,
+        username: auth.user.username,
+      });
       if (!stmt) {
         return jsonResponse({ error: 'Uno o più elementi di sincronizzazione non sono validi.' }, { status: 400 });
       }
@@ -1460,7 +1609,10 @@ export async function handleSyncRoute(
     ];
 
     for (const rawItem of bodyRes.data.items as SyncPushItem[]) {
-      const stmt = buildUpsertStatement(env, userId, seq, rawItem, now, false);
+      const stmt = buildUpsertStatement(env, userId, seq, rawItem, now, false, {
+        id: auth.user.id,
+        username: auth.user.username,
+      });
       if (!stmt) {
         return jsonResponse({ error: 'Uno o più elementi del backup non sono validi.' }, { status: 400 });
       }

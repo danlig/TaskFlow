@@ -173,6 +173,8 @@ export interface CreateTaskInput {
   labelIds?: string[];
   kanbanStatus?: KanbanStatus | null;
   estimatedMinutes?: number | null;
+  assignedToUserId?: string | null;
+  assignedToUsername?: string | null;
   isSample?: boolean;
 }
 
@@ -184,7 +186,10 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
     throw new Error('Progetto in sola lettura: non puoi aggiungere attività.');
   }
 
-  const existing = await db.tasks.where('projectId').equals(targetProjectId).toArray();
+  const [existing, syncMeta] = await Promise.all([
+    db.tasks.where('projectId').equals(targetProjectId).toArray(),
+    db.syncMeta.get('state'),
+  ]);
   const maxOrder = existing.reduce((max, t) => Math.max(max, t.order), -1);
 
   const task: Task = {
@@ -209,6 +214,10 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
     createdAt: now,
     updatedAt: now,
     isSample: input.isSample,
+    createdByUserId: syncMeta?.user?.id ?? null,
+    createdByUsername: syncMeta?.user?.username ?? null,
+    assignedToUserId: input.assignedToUserId ?? null,
+    assignedToUsername: input.assignedToUsername ?? null,
   };
 
   await db.transaction('rw', db.tasks, db.syncOutbox, async () => {
@@ -584,6 +593,55 @@ export async function updateProject(id: string, changes: Partial<Project>): Prom
   if (!updatedShared) {
     notifyLocalMutation();
   }
+}
+
+export async function reorderProjects(
+  updates: Array<{ id: string; order: number; folderId?: string | null }>
+): Promise<void> {
+  if (updates.length === 0) return;
+  const now = Date.now();
+  let changed = false;
+  await db.transaction('rw', db.projects, db.syncOutbox, async () => {
+    for (const u of updates) {
+      if (u.id === INBOX_PROJECT_ID) continue;
+      const existing = await db.projects.get(u.id);
+      if (!existing || (existing.shareRole && existing.shareRole !== 'owner')) continue;
+      const patch: Partial<Project> = { order: u.order, updatedAt: now, isSample: false };
+      if (u.folderId !== undefined) {
+        patch.folderId = u.folderId;
+      }
+      const count = await db.projects.update(u.id, patch);
+      if (count > 0) {
+        changed = true;
+        await recordOutbox('project', u.id, 'upsert', now);
+      }
+    }
+  });
+  if (changed) notifyLocalMutation();
+}
+
+export async function reorderFolders(
+  updates: Array<{ id: string; order: number }>
+): Promise<void> {
+  if (updates.length === 0) return;
+  const now = Date.now();
+  let changed = false;
+  await db.transaction('rw', db.folders, db.syncOutbox, async () => {
+    for (const u of updates) {
+      const existing = await db.folders.get(u.id);
+      if (!existing || (existing.shareRole && existing.shareRole !== 'owner')) continue;
+      const count = await db.folders.update(u.id, {
+        order: u.order,
+        updatedAt: now,
+        isSample: false,
+      });
+      if (count > 0) {
+        changed = true;
+        await recordOutbox('folder', u.id, 'upsert', now);
+      }
+    }
+  });
+  if (changed) notifyLocalMutation();
 }
 
 export async function deleteProjectCascade(id: string): Promise<void> {

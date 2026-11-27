@@ -11,7 +11,7 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'maskable-512x512.png'],
       manifest: {
-        name: 'TaskFlow — Todo List Locale',
+        name: 'TaskFlow',
         short_name: 'TaskFlow',
         description: 'App Todo List locale e offline-first stile Todoist con progetti, Kanban, ricorrenze e inserimento rapido in italiano.',
         lang: 'it',

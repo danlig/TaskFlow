@@ -15,13 +15,15 @@ import {
   Tag,
   Timer,
   Trash2,
+  UserCheck,
 } from 'lucide-react';
+import { useAuthSync } from '../context/AuthSyncContext';
 import { useContextMenu, useLongPress, type ContextMenuItem } from '../context/ContextMenuContext';
 import { usePomodoro } from '../context/PomodoroContext';
 import { useTaskSelection } from '../context/TaskSelectionContext';
 import { useToast } from '../context/ToastContext';
 import { bulkCompleteTasks, bulkDeleteTasks, duplicateTask, restoreTasks, undoToggleCompletion, updateTask } from '../db/database';
-import { PRIORITY_CONFIG, type Label, type Priority, type Project, type Task } from '../types/todo';
+import { isCollaborativeProject, PRIORITY_CONFIG, type Label, type Priority, type Project, type Task } from '../types/todo';
 import { addDaysISO, formatDueDateLabel, getTodayISO } from '../utils/dateUtils';
 import { formatRecurrenceItalian } from '../utils/recurrence';
 import { TaskCheckbox } from './TaskCheckbox';
@@ -54,6 +56,9 @@ export const TaskItem: React.FC<TaskItemProps> = ({
   onDelete,
 }) => {
   const isReadOnly = Boolean(readOnly || project?.shareRole === 'viewer');
+  const isCollaborative = isCollaborativeProject(project);
+  const projectMembers = project?.members ?? [];
+  const { user: currentUser } = useAuthSync();
   const { openContextMenu } = useContextMenu();
   const { startForTask } = usePomodoro();
   const { isSelected, toggleSelect, selectedIds, selectionCount, clearSelection } = useTaskSelection();
@@ -224,6 +229,37 @@ export const TaskItem: React.FC<TaskItemProps> = ({
               onSelect: () => void updateTask(task.id, { priority: p }),
             })),
           },
+          ...(isCollaborative && projectMembers.length > 0
+            ? [
+                {
+                  type: 'row' as const,
+                  id: 'assign',
+                  label: 'Assegna a',
+                  actions: [
+                    {
+                      id: 'none',
+                      label: 'Nessuno',
+                      active: !task.assignedToUserId,
+                      onSelect: () =>
+                        void updateTask(task.id, {
+                          assignedToUserId: null,
+                          assignedToUsername: null,
+                        }),
+                    },
+                    ...projectMembers.map((m) => ({
+                      id: m.userId,
+                      label: `@${m.username}`,
+                      active: task.assignedToUserId === m.userId,
+                      onSelect: () =>
+                        void updateTask(task.id, {
+                          assignedToUserId: m.userId,
+                          assignedToUsername: m.username,
+                        }),
+                    })),
+                  ],
+                },
+              ]
+            : []),
           { type: 'divider', id: 'div-2' },
           {
             type: 'action',
@@ -251,12 +287,14 @@ export const TaskItem: React.FC<TaskItemProps> = ({
     },
     [
       clearSelection,
+      isCollaborative,
       isReadOnly,
       onDelete,
       onEditInline,
       onOpenDetail,
       onToggleComplete,
       openContextMenu,
+      projectMembers,
       selected,
       selectedIds,
       selectionCount,
@@ -438,6 +476,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
             task.recurrence ||
             (subtaskStats && subtaskStats.total > 0) ||
             taskLabels.length > 0 ||
+            (isCollaborative && (task.assignedToUsername || task.createdByUsername)) ||
             (showProjectBadge && project)) && (
             <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
               {subtaskStats && subtaskStats.total > 0 && (
@@ -479,6 +518,25 @@ export const TaskItem: React.FC<TaskItemProps> = ({
                   {lbl.name}
                 </span>
               ))}
+
+              {isCollaborative && task.assignedToUsername && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                    currentUser?.id && task.assignedToUserId === currentUser.id
+                      ? 'bg-[#DC4C3E]/15 text-[#DC4C3E] dark:text-[#FF8A80]'
+                      : 'bg-[#246FE0]/12 text-[#246FE0] dark:text-[#6EA8FF]'
+                  }`}
+                  title={`Assegnata a @${task.assignedToUsername}`}
+                >
+                  <UserCheck className="h-3 w-3" />@{task.assignedToUsername}
+                </span>
+              )}
+
+              {isCollaborative && task.createdByUsername && (
+                <span className="text-[11px] text-[#888888] dark:text-[#999999]">
+                  da @{task.createdByUsername}
+                </span>
+              )}
 
               {showProjectBadge && project && (
                 <span className="ml-auto inline-flex items-center gap-1 text-xs text-[#666666] dark:text-[#A0A0A0]">

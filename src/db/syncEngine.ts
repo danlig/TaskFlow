@@ -77,6 +77,10 @@ function serializeTask(t: Task, fallbackNow: number): SyncPushItemPayload {
       order: t.order,
       kanbanStatus: t.kanbanStatus ?? null,
       estimatedMinutes: t.estimatedMinutes ?? null,
+      createdByUserId: t.createdByUserId ?? null,
+      createdByUsername: t.createdByUsername ?? null,
+      assignedToUserId: t.assignedToUserId ?? null,
+      assignedToUsername: t.assignedToUsername ?? null,
       createdAt: t.createdAt,
     },
   };
@@ -234,6 +238,7 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
   const pendingByKey = new Map(outboxEntries.map((e) => [e.key, e]));
   const sharedCounts = pull.sharedCounts ?? {};
   const sharedFolderCounts = pull.sharedFolderCounts ?? {};
+  const projectMembers = pull.projectMembers ?? {};
 
   await db.transaction(
     'rw',
@@ -331,18 +336,28 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
             isSample: false,
             shareRole: 'owner',
             sharedCount: sharedCounts[p.id] ?? 0,
+            members: projectMembers[p.id] ?? [],
           });
         }
       }
 
-      // Refresh sharedCount on all owned local projects even on empty delta
+      // Refresh sharedCount and members on all owned local projects even on empty delta
       const currentOwnedProjects = await db.projects
         .filter((p) => !p.shareRole || p.shareRole === 'owner')
         .toArray();
       for (const op of currentOwnedProjects) {
         const nextCount = sharedCounts[op.id] ?? 0;
-        if ((op.sharedCount ?? 0) !== nextCount || op.shareRole !== 'owner') {
-          await db.projects.update(op.id, { shareRole: 'owner', sharedCount: nextCount });
+        const nextMembers = projectMembers[op.id] ?? [];
+        if (
+          (op.sharedCount ?? 0) !== nextCount ||
+          op.shareRole !== 'owner' ||
+          JSON.stringify(op.members ?? []) !== JSON.stringify(nextMembers)
+        ) {
+          await db.projects.update(op.id, {
+            shareRole: 'owner',
+            sharedCount: nextCount,
+            members: nextMembers,
+          });
         }
       }
 
@@ -390,6 +405,10 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
             kanbanStatus: t.kanbanStatus ?? null,
             estimatedMinutes: t.estimatedMinutes ?? null,
             notifiedAt: existing?.notifiedAt ?? null,
+            createdByUserId: t.createdByUserId ?? null,
+            createdByUsername: t.createdByUsername ?? null,
+            assignedToUserId: t.assignedToUserId ?? null,
+            assignedToUsername: t.assignedToUsername ?? null,
             createdAt: t.createdAt,
             updatedAt: t.updatedAt,
             isSample: false,
@@ -588,6 +607,7 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
             ownerId: sp.ownerId,
             ownerUsername: sp.ownerUsername,
             shareRole: sp.shareRole,
+            members: projectMembers[sp.id] ?? [],
           });
         }
 
@@ -630,6 +650,10 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
             kanbanStatus: st.kanbanStatus ?? null,
             estimatedMinutes: st.estimatedMinutes ?? null,
             notifiedAt: existing?.notifiedAt ?? null,
+            createdByUserId: st.createdByUserId ?? null,
+            createdByUsername: st.createdByUsername ?? null,
+            assignedToUserId: st.assignedToUserId ?? null,
+            assignedToUsername: st.assignedToUsername ?? null,
             createdAt: st.createdAt,
             updatedAt: st.updatedAt,
             isSample: false,

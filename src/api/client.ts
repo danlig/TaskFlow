@@ -8,6 +8,7 @@ import type {
   ProjectCollaborator,
   ProjectFolder,
   ProjectInvite,
+  ProjectMember,
   ProjectPublicLink,
   PublicProjectPayload,
   SavedFilter,
@@ -126,6 +127,7 @@ export interface SyncPullResponse {
   habitCheckIns?: RemoteHabitCheckIn[];
   sharedCounts?: Record<string, number>;
   sharedFolderCounts?: Record<string, number>;
+  projectMembers?: Record<string, ProjectMember[]>;
   shared?: {
     projects: RemoteProject[];
     sections: RemoteSection[];

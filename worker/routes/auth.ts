@@ -133,7 +133,8 @@ export async function handleAuthRoute(
       await env.DB.prepare(
         `INSERT INTO users (
            id, username, username_normalized, password_hash, role, status,
-           must_change_password, created_at, updated_at, approved_at, approved_by, last_login_at
+           must_change_password, created_at, updated_at, approved_at, approved_by, last_login_at,
+           registration_ip, last_login_ip
          )
          SELECT
            ?, ?, ?, ?,
@@ -142,9 +143,11 @@ export async function handleAuthRoute(
            0, ?, ?,
            CASE WHEN NOT EXISTS (SELECT 1 FROM users) THEN ? ELSE NULL END,
            CASE WHEN NOT EXISTS (SELECT 1 FROM users) THEN 'system' ELSE NULL END,
+           CASE WHEN NOT EXISTS (SELECT 1 FROM users) THEN ? ELSE NULL END,
+           ?,
            CASE WHEN NOT EXISTS (SELECT 1 FROM users) THEN ? ELSE NULL END`
       )
-        .bind(userId, uCheck.username, uCheck.normalized, passwordHash, now, now, now, now)
+        .bind(userId, uCheck.username, uCheck.normalized, passwordHash, now, now, now, now, ip, ip)
         .run();
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
@@ -275,8 +278,9 @@ export async function handleAuthRoute(
 
     await clearRateLimit(env.DB, userKey);
     await env.DB.batch([
-      env.DB.prepare(`UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?`).bind(
+      env.DB.prepare(`UPDATE users SET last_login_at = ?, last_login_ip = ?, updated_at = ? WHERE id = ?`).bind(
         now,
+        ip,
         now,
         row.id
       ),
