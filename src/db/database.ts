@@ -19,6 +19,7 @@ import {
 } from '../types/todo';
 import { getTodayISO } from '../utils/dateUtils';
 import { getNextOccurrence } from '../utils/recurrence';
+import { playTaskCompleteSound, setSoundEnabledCache } from '../utils/soundEffects';
 
 export class TodoDatabase extends Dexie {
   projects!: Table<Project, string>;
@@ -121,6 +122,19 @@ export function onLocalDataMutated(listener: () => void): () => void {
 export function notifyLocalMutation(): void {
   for (const listener of mutationListeners) {
     listener();
+  }
+}
+
+async function emitTaskCompletedSound(): Promise<void> {
+  try {
+    const settings = await db.settings.get('default');
+    const enabled = settings?.soundEnabled !== false;
+    setSoundEnabledCache(enabled);
+    if (enabled) {
+      playTaskCompleteSound();
+    }
+  } catch {
+    playTaskCompleteSound();
   }
 }
 
@@ -368,6 +382,7 @@ export async function toggleTaskCompletion(id: string): Promise<ToggleCompletion
     });
 
     notifyLocalMutation();
+    void emitTaskCompletedSound();
     return { previousTask, nextOccurrenceId };
   } else {
     await db.transaction('rw', db.tasks, db.syncOutbox, async () => {
@@ -424,6 +439,7 @@ export async function moveTaskKanban(
   order?: number
 ): Promise<void> {
   const now = Date.now();
+  let justCompleted = false;
   await db.transaction('rw', db.projects, db.tasks, db.syncOutbox, async () => {
     const existing = await db.tasks.get(id);
     if (!existing) return;
@@ -431,6 +447,7 @@ export async function moveTaskKanban(
     if (shareInfo.readOnly) return;
 
     const isDone = targetColumn === 'done';
+    justCompleted = !existing.isCompleted && isDone;
     const patch: Partial<Task> = {
       kanbanStatus: targetColumn,
       isCompleted: isDone,
@@ -448,6 +465,9 @@ export async function moveTaskKanban(
     }
   });
   notifyLocalMutation();
+  if (justCompleted) {
+    void emitTaskCompletedSound();
+  }
 }
 
 export async function undoToggleCompletion(result: ToggleCompletionResult): Promise<void> {
@@ -861,11 +881,13 @@ export async function updateSettings(changes: Partial<AppSettings>): Promise<voi
     id: 'default',
     theme: 'system',
     notificationsEnabled: false,
+    soundEnabled: true,
     sampleDataDismissed: false,
     ...current,
     ...changes,
   };
   await db.settings.put(merged);
+  setSoundEnabledCache(merged.soundEnabled !== false);
 }
 
 export async function resetLocalDatabaseForLogout(): Promise<void> {
@@ -915,6 +937,7 @@ export async function resetLocalDatabaseForLogout(): Promise<void> {
         id: 'default',
         theme: currentSettings?.theme ?? 'system',
         notificationsEnabled: currentSettings?.notificationsEnabled ?? false,
+        soundEnabled: currentSettings?.soundEnabled ?? true,
         sampleDataDismissed: true,
       });
     }
@@ -1021,7 +1044,10 @@ export async function bulkCompleteTasks(ids: string[]): Promise<ToggleCompletion
     }
   });
 
-  if (results.length > 0) notifyLocalMutation();
+  if (results.length > 0) {
+    notifyLocalMutation();
+    void emitTaskCompletedSound();
+  }
   return results;
 }
 

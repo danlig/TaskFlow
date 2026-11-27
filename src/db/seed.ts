@@ -24,6 +24,7 @@ export async function ensureInboxAndSettings(): Promise<AppSettings> {
       id: 'default',
       theme: 'system',
       notificationsEnabled: false,
+      soundEnabled: true,
       sampleDataDismissed: false,
     };
     await db.settings.put(settings);
@@ -265,6 +266,7 @@ export async function clearSampleData(): Promise<void> {
         id: 'default',
         theme: current?.theme ?? 'system',
         notificationsEnabled: current?.notificationsEnabled ?? false,
+        soundEnabled: current?.soundEnabled ?? true,
         sampleDataDismissed: true,
       });
     }

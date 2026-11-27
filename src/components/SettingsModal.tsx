@@ -1,11 +1,12 @@
 import React, { useRef, useState } from 'react';
-import { Bell, Cloud, Download, Monitor, Moon, RotateCcw, Shield, Sun, Upload, X } from 'lucide-react';
+import { Bell, Cloud, Download, Monitor, Moon, RotateCcw, Shield, Sun, Upload, Volume2, VolumeX, X } from 'lucide-react';
 import { useAuthSync } from '../context/AuthSyncContext';
 import { exportDatabaseToJson, importDatabaseFromJson } from '../db/backup';
 import { updateSettings } from '../db/database';
 import { seedSampleData } from '../db/seed';
 import type { AppSettings } from '../types/todo';
 import { useToast } from '../context/ToastContext';
+import { playTaskCompleteSound, setSoundEnabledCache, unlockAudio } from '../utils/soundEffects';
 import { BottomSheet } from './BottomSheet';
 
 interface SettingsModalProps {
@@ -32,6 +33,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const currentTheme = settings?.theme ?? 'system';
   const notificationsEnabled = Boolean(settings?.notificationsEnabled);
+  const soundEnabled = settings?.soundEnabled !== false;
+
+  const handleToggleSound = async () => {
+    const next = !soundEnabled;
+    setSoundEnabledCache(next);
+    await updateSettings({ soundEnabled: next });
+    if (next) {
+      unlockAudio();
+      playTaskCompleteSound(true);
+      showToast({ message: 'Effetti sonori attivati' });
+    } else {
+      showToast({ message: 'Effetti sonori disattivati' });
+    }
+  };
 
   const handleToggleNotifications = async () => {
     if (notificationsEnabled) {
@@ -207,6 +222,46 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             >
               {notificationsEnabled ? 'Attive' : 'Attiva'}
             </button>
+          </div>
+
+          {/* Suoni ed effetti */}
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-[#EEEEEE] p-3.5 dark:border-[#333333]">
+            <div className="flex items-start gap-3">
+              {soundEnabled ? (
+                <Volume2 className="mt-0.5 h-4 w-4 shrink-0 text-[#DC4C3E]" />
+              ) : (
+                <VolumeX className="mt-0.5 h-4 w-4 shrink-0 text-[#888888]" />
+              )}
+              <div>
+                <div className="text-xs font-semibold">Suoni ed effetti</div>
+                <div className="text-[11px] text-[#777777] dark:text-[#999999]">
+                  Riproduce un suono al completamento delle attività e alla fine del timer Pomodoro (funziona anche offline).
+                </div>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  unlockAudio();
+                  playTaskCompleteSound(true);
+                }}
+                className="rounded-lg border border-[#E0E0E0] px-2.5 py-2 text-xs font-medium text-[#555555] hover:bg-[#F5F5F5] sm:py-1.5 dark:border-[#3A3A3A] dark:text-[#CCCCCC] dark:hover:bg-[#303030]"
+              >
+                Prova
+              </button>
+              <button
+                type="button"
+                onClick={handleToggleSound}
+                className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors sm:py-1.5 ${
+                  soundEnabled
+                    ? 'bg-[#058527]/15 text-[#058527] dark:text-[#4BB543]'
+                    : 'bg-[#F3F3F3] text-[#444444] hover:bg-[#E7E7E7] dark:bg-[#333333] dark:text-[#CCCCCC]'
+                }`}
+              >
+                {soundEnabled ? 'Attivi' : 'Disattivati'}
+              </button>
+            </div>
           </div>
 
           {/* Backup JSON */}

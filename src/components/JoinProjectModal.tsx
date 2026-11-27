@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { RefreshCw, Ticket, X } from 'lucide-react';
+import { CloudOff, RefreshCw, Ticket, X } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuthSync } from '../context/AuthSyncContext';
 import { useToast } from '../context/ToastContext';
@@ -30,7 +30,7 @@ export const JoinProjectModal: React.FC<JoinProjectModalProps> = ({
   onClose,
   onJoined,
 }) => {
-  const { syncNow } = useAuthSync();
+  const { isOnline, syncNow } = useAuthSync();
   const { showToast } = useToast();
   const [input, setInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -97,6 +97,12 @@ export const JoinProjectModal: React.FC<JoinProjectModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-3 text-sm">
+          {!isOnline && (
+            <div className="flex items-center gap-2 rounded-xl border border-[#EB8909]/40 bg-[#EB8909]/10 px-3 py-2.5 text-xs text-[#9C5700] dark:text-[#FFC069]">
+              <CloudOff className="h-4 w-4 shrink-0" />
+              <span>Sei offline: unirti a un progetto condiviso richiede una connessione internet.</span>
+            </div>
+          )}
           <p className="text-xs text-[#666666] dark:text-[#AAAAAA]">
             Incolla il codice invito oppure l’intero link condiviso dal proprietario del progetto.
           </p>

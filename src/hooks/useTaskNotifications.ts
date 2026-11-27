@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../db/database';
 import { toISODate } from '../utils/dateUtils';
 import { isHabitScheduledForDate } from '../utils/habitStats';
+import { showLocalNotification } from '../utils/notifications';
 
 export function useTaskNotifications() {
   const settings = useLiveQuery(() => db.settings.get('default'), []);
@@ -33,7 +34,7 @@ export function useTaskNotifications() {
 
       for (const task of candidates) {
         try {
-          new Notification('Promemoria attività · TaskFlow', {
+          await showLocalNotification('Promemoria attività · TaskFlow', {
             body: `${task.title}${task.dueTime ? ` (${task.dueTime})` : ''}`,
             icon: '/pwa-192x192.png',
             tag: `taskflow-${task.id}`,
@@ -56,7 +57,7 @@ export function useTaskNotifications() {
 
         notifiedHabitsRef.current.add(key);
         try {
-          new Notification(`${habit.icon} Promemoria abitudine · TaskFlow`, {
+          await showLocalNotification(`${habit.icon} Promemoria abitudine · TaskFlow`, {
             body: `${habit.name} (${currentHHMM})`,
             icon: '/pwa-192x192.png',
             tag: `habit-${key}`,

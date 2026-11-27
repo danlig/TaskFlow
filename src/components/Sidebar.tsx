@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -215,6 +215,52 @@ export const Sidebar: React.FC<SidebarProps> = ({
     id: string;
     position: 'before' | 'after';
   } | null>(null);
+  const [swipeX, setSwipeX] = useState(0);
+  const [isSwipingDrawer, setIsSwipingDrawer] = useState(false);
+  const drawerSwipeRef = useRef<{
+    startX: number;
+    startY: number;
+    locked: 'horizontal' | 'vertical' | null;
+  }>({ startX: 0, startY: 0, locked: null });
+
+  const handleDrawerTouchStart = (e: React.TouchEvent) => {
+    if (window.innerWidth >= 768 || !isOpen || e.touches.length !== 1) return;
+    drawerSwipeRef.current = {
+      startX: e.touches[0].clientX,
+      startY: e.touches[0].clientY,
+      locked: null,
+    };
+  };
+
+  const handleDrawerTouchMove = (e: React.TouchEvent) => {
+    if (window.innerWidth >= 768 || !isOpen || e.touches.length !== 1) return;
+    const dx = e.touches[0].clientX - drawerSwipeRef.current.startX;
+    const dy = e.touches[0].clientY - drawerSwipeRef.current.startY;
+    if (drawerSwipeRef.current.locked === null) {
+      if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+        if (dx < 0 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+          drawerSwipeRef.current.locked = 'horizontal';
+          setIsSwipingDrawer(true);
+        } else {
+          drawerSwipeRef.current.locked = 'vertical';
+        }
+      }
+    }
+    if (drawerSwipeRef.current.locked === 'horizontal') {
+      setSwipeX(Math.min(0, dx));
+    }
+  };
+
+  const handleDrawerTouchEnd = () => {
+    const current = swipeX;
+    const wasHorizontal = drawerSwipeRef.current.locked === 'horizontal';
+    drawerSwipeRef.current.locked = null;
+    setIsSwipingDrawer(false);
+    setSwipeX(0);
+    if (wasHorizontal && current <= -65) {
+      onCloseMobile();
+    }
+  };
 
   const todayDayNum = new Date().getDate();
   const userProjects = projects
@@ -373,13 +419,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
     <>
       {isOpen && (
         <div
-          className="fixed inset-0 z-20 bg-black/30 md:hidden"
+          className="fixed inset-0 z-30 bg-black/30 md:hidden"
           onClick={onCloseMobile}
         />
       )}
 
       <aside
-        className={`fixed inset-y-0 left-0 z-30 flex w-[86vw] max-w-[330px] shrink-0 flex-col border-r border-[#EEEEEE] bg-[#FCFAF8] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] transition-transform duration-200 md:static md:w-[280px] md:pt-0 md:pb-0 dark:border-[#2F2F2F] dark:bg-[#262626] ${
+        onTouchStart={handleDrawerTouchStart}
+        onTouchMove={handleDrawerTouchMove}
+        onTouchEnd={handleDrawerTouchEnd}
+        onTouchCancel={handleDrawerTouchEnd}
+        style={
+          isOpen && swipeX < 0
+            ? {
+                transform: `translateX(${swipeX}px)`,
+                transition: isSwipingDrawer ? 'none' : 'transform 200ms ease-out',
+              }
+            : undefined
+        }
+        className={`fixed inset-y-0 left-0 z-40 flex w-[86vw] max-w-[330px] shrink-0 flex-col border-r border-[#EEEEEE] bg-[#FCFAF8] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] transition-transform duration-200 md:static md:w-[280px] md:pt-0 md:pb-0 dark:border-[#2F2F2F] dark:bg-[#262626] ${
           isOpen ? 'translate-x-0' : '-translate-x-full md:hidden'
         }`}
       >
@@ -485,7 +543,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Viste principali + Preferiti + Progetti */}
-        <nav className="flex-1 space-y-5 overflow-y-auto px-2.5 py-2">
+        <nav className="flex-1 space-y-5 overflow-y-auto overscroll-contain px-2.5 py-2">
           <div className="space-y-0.5">
             <button
               type="button"
@@ -878,7 +936,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         id: 'sel-proj',
                         label: isProjSelected
                           ? 'Deseleziona progetto'
-                          : 'Seleziona progetto (Ctrl+Click)',
+                          : window.innerWidth < 768
+                            ? 'Seleziona progetto'
+                            : 'Seleziona progetto (Ctrl+Click)',
                         icon: isProjSelected ? (
                           <CheckSquare className="h-3.5 w-3.5 text-[#DC4C3E]" />
                         ) : (

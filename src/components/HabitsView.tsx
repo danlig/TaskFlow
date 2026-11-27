@@ -162,7 +162,164 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
           )}
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-2xl border border-[#EEEEEE] bg-white dark:border-[#2F2F2F] dark:bg-[#232323]">
+        <>
+          {/* Mobile native card list */}
+          <div className="space-y-3 md:hidden">
+            {visibleHabits.map((habit) => {
+              const stats = calculateHabitStats(habit, checkIns, todayISO);
+              return (
+                <div
+                  key={`m-${habit.id}`}
+                  className="rounded-2xl border border-[#EEEEEE] bg-white p-3.5 shadow-2xs dark:border-[#2F2F2F] dark:bg-[#232323]"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenDetail(habit)}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                    >
+                      <span
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-lg"
+                        style={{ backgroundColor: `${habit.color}20` }}
+                      >
+                        {habit.icon}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-bold text-[#202020] dark:text-[#EDEDED]">
+                          {habit.name}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#777777] dark:text-[#999999]">
+                          <span>{TIME_LABELS[habit.timeOfDay]}</span>
+                          {habit.goalType === 'quantitative' && (
+                            <span>
+                              · {habit.targetValue} {habit.unit}
+                            </span>
+                          )}
+                          {habit.autoLog && <BookOpen className="inline h-3 w-3 text-[#246FE0]" />}
+                        </div>
+                      </div>
+                    </button>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#EB8909]/10 px-2 py-0.5 text-[11px] font-bold text-[#AD6200] dark:text-[#FFB84D]">
+                        <Flame className="h-3 w-3" />
+                        {stats.currentStreak}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => startForHabit(habit.id, habit.pomodoroMinutes ?? undefined)}
+                        title="Avvia Pomodoro"
+                        className="rounded-lg p-2 text-[#DC4C3E] active:bg-[#FFF0EE] dark:active:bg-[#382725]"
+                      >
+                        <Timer className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 grid grid-cols-7 gap-1.5">
+                    {last7Days.map((iso) => {
+                      const d = parseISODate(iso);
+                      const isToday = iso === todayISO;
+                      const c = checkInsByHabitAndDate.get(`${habit.id}:${iso}`);
+                      const completed = Boolean(c?.completed);
+                      const val = c?.value ?? 0;
+                      const pct =
+                        habit.goalType === 'binary'
+                          ? completed
+                            ? 100
+                            : 0
+                          : Math.min(100, Math.round((val / Math.max(1, habit.targetValue)) * 100));
+
+                      return (
+                        <button
+                          key={iso}
+                          type="button"
+                          onClick={() => void handleTapDay(habit, iso)}
+                          className="flex flex-col items-center gap-1"
+                        >
+                          <span
+                            className={`text-[10px] font-semibold uppercase ${
+                              isToday ? 'text-[#DC4C3E]' : 'text-[#888888]'
+                            }`}
+                          >
+                            {getWeekdayShort(iso).slice(0, 2)}
+                          </span>
+                          <span
+                            className={`flex h-9 w-full items-center justify-center rounded-xl border text-[10px] font-bold transition-all active:scale-95 ${
+                              completed
+                                ? 'border-transparent text-white shadow-2xs'
+                                : val > 0
+                                  ? 'border-current bg-transparent'
+                                  : isToday
+                                    ? 'border-[#DC4C3E]/50 text-[#DC4C3E]'
+                                    : 'border-[#E5E5E5] text-[#999999] dark:border-[#3A3A3A]'
+                            }`}
+                            style={
+                              completed
+                                ? { backgroundColor: habit.color }
+                                : val > 0
+                                  ? { color: habit.color, backgroundColor: `${habit.color}18` }
+                                  : undefined
+                            }
+                          >
+                            {completed ? (
+                              <Check className="h-4 w-4" strokeWidth={2.5} />
+                            ) : habit.goalType === 'quantitative' && val > 0 ? (
+                              <span>{pct}%</span>
+                            ) : (
+                              <span>{d.getDate()}</span>
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="mt-2.5 flex items-center justify-end gap-1 border-t border-[#F4F4F4] pt-2 dark:border-[#2E2E2E]">
+                    <button
+                      type="button"
+                      onClick={() => onOpenDetail(habit)}
+                      className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-[#666666] active:bg-[#F0F0F0] dark:text-[#AAAAAA] dark:active:bg-[#333333]"
+                    >
+                      <BarChart3 className="h-3.5 w-3.5" />
+                      Stats
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onEditHabit(habit)}
+                      className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-medium text-[#666666] active:bg-[#F0F0F0] dark:text-[#AAAAAA] dark:active:bg-[#333333]"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      Modifica
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void updateHabit(habit.id, { archived: !habit.archived })}
+                      className="rounded-lg p-1.5 text-[#666666] active:bg-[#F0F0F0] dark:text-[#AAAAAA] dark:active:bg-[#333333]"
+                      title={habit.archived ? 'Ripristina' : 'Archivia'}
+                    >
+                      {habit.archived ? (
+                        <ArchiveRestore className="h-3.5 w-3.5" />
+                      ) : (
+                        <Archive className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteHabit(habit)}
+                      className="rounded-lg p-1.5 text-[#666666] active:bg-red-50 active:text-[#D1453B] dark:text-[#AAAAAA] dark:active:bg-red-950/30"
+                      title="Elimina"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop 7-day table */}
+          <div className="hidden overflow-x-auto rounded-2xl border border-[#EEEEEE] bg-white md:block dark:border-[#2F2F2F] dark:bg-[#232323]">
           <table className="w-full min-w-[680px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-[#EEEEEE] bg-[#FCFAF8] text-[#777777] dark:border-[#2F2F2F] dark:bg-[#262626] dark:text-[#999999]">
@@ -339,6 +496,7 @@ export const HabitsView: React.FC<HabitsViewProps> = ({
             </tbody>
           </table>
         </div>
+        </>
       )}
     </div>
   );

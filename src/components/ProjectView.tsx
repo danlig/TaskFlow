@@ -292,7 +292,11 @@ const BoardCard: React.FC<{
         {
           type: 'action',
           id: 'select',
-          label: selected ? 'Deseleziona attività' : 'Seleziona attività (Ctrl+Click)',
+          label: selected
+            ? 'Deseleziona attività'
+            : typeof window !== 'undefined' && window.innerWidth < 768
+              ? 'Seleziona attività'
+              : 'Seleziona attività (Ctrl+Click)',
           icon: selected ? (
             <CheckSquare className="h-3.5 w-3.5 text-[#DC4C3E]" />
           ) : (

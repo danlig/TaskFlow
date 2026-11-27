@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Folder, Trash2, UserPlus, Users, X } from 'lucide-react';
+import { CloudOff, Folder, Trash2, UserPlus, Users, X } from 'lucide-react';
 import { api } from '../api/client';
+import { useAuthSync } from '../context/AuthSyncContext';
 import { useToast } from '../context/ToastContext';
 import type {
   Project,
@@ -24,6 +25,7 @@ export const ShareFolderModal: React.FC<ShareFolderModalProps> = ({
   onSharesChanged,
 }) => {
   const { showToast } = useToast();
+  const { isOnline } = useAuthSync();
   const [loading, setLoading] = useState(false);
   const [collaborators, setCollaborators] = useState<ProjectCollaborator[]>([]);
   const [usernameInput, setUsernameInput] = useState('');
@@ -156,6 +158,12 @@ export const ShareFolderModal: React.FC<ShareFolderModalProps> = ({
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto pr-0.5 text-sm">
+          {!isOnline && (
+            <div className="flex items-center gap-2 rounded-xl border border-[#EB8909]/40 bg-[#EB8909]/10 px-3 py-2.5 text-xs text-[#9C5700] dark:text-[#FFC069]">
+              <CloudOff className="h-4 w-4 shrink-0" />
+              <span>Sei offline: la gestione delle condivisioni richiede una connessione internet.</span>
+            </div>
+          )}
           <div className="rounded-xl border border-[#EEEEEE] bg-[#FCFAF8] p-3 text-xs text-[#666666] dark:border-[#333333] dark:bg-[#262626] dark:text-[#AAAAAA]">
             <div className="flex items-center gap-1.5 font-semibold text-[#202020] dark:text-[#EDEDED]">
               <Users className="h-3.5 w-3.5 text-[#DC4C3E]" />

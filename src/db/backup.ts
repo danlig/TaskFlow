@@ -155,6 +155,7 @@ export async function importDatabaseFromJson(file: File): Promise<{
           id: 'default',
           theme: s.theme === 'light' || s.theme === 'dark' || s.theme === 'system' ? s.theme : 'system',
           notificationsEnabled: Boolean(s.notificationsEnabled),
+          soundEnabled: s.soundEnabled !== false,
           sampleDataDismissed: Boolean(s.sampleDataDismissed),
         });
       }

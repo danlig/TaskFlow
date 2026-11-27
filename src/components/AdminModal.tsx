@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Check,
+  CloudOff,
   KeyRound,
   RefreshCw,
   Shield,
@@ -37,7 +38,7 @@ function formatDateTime(ts: number | null): string {
 }
 
 export const AdminModal: React.FC<AdminModalProps> = ({ isOpen, onClose }) => {
-  const { user: currentUser, refreshAdminCount } = useAuthSync();
+  const { user: currentUser, isOnline, refreshAdminCount } = useAuthSync();
   const { showToast } = useToast();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(false);
@@ -122,6 +123,12 @@ export const AdminModal: React.FC<AdminModalProps> = ({ isOpen, onClose }) => {
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto pr-0.5 text-sm">
+          {!isOnline && (
+            <div className="flex items-center gap-2 rounded-xl border border-[#EB8909]/40 bg-[#EB8909]/10 px-3 py-2.5 text-xs text-[#9C5700] dark:text-[#FFC069]">
+              <CloudOff className="h-4 w-4 shrink-0" />
+              <span>Sei offline: la gestione utenti richiede una connessione internet.</span>
+            </div>
+          )}
           {/* Richieste in attesa */}
           <div>
             <div className="mb-2 flex items-center gap-2 text-xs font-semibold tracking-wide text-[#666666] uppercase dark:text-[#AAAAAA]">

@@ -107,26 +107,65 @@ export const AuthSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     await runSyncForUser(current, false);
   }, [runSyncForUser]);
 
+  const handlePassiveSessionExpired = useCallback(
+    async (toastMessage?: string) => {
+      const [outboxCount, meta] = await Promise.all([
+        db.syncOutbox.count(),
+        db.syncMeta.get('state'),
+      ]);
+      const hasUnsynced = outboxCount > 0 || Boolean(meta?.pendingReplaceAll);
+
+      if (hasUnsynced) {
+        setUser(null);
+        setPendingAdminCount(0);
+        setSyncStatus('error');
+        setSyncError('Sessione scaduta: riaccedi per sincronizzare le modifiche offline');
+        showToast({
+          message:
+            'Sessione scaduta: le tue modifiche offline sono al sicuro. Accedi per sincronizzarle.',
+        });
+        return;
+      }
+
+      await resetLocalDatabaseForLogout();
+      setUser(null);
+      setPendingAdminCount(0);
+      setSyncStatus('idle');
+      setLastSyncedAt(null);
+      if (toastMessage) {
+        showToast({ message: toastMessage });
+      }
+    },
+    [showToast]
+  );
+
   // Handle 401 session expiration/revocation globally
   useEffect(() => {
     setApiUnauthorizedHandler(() => {
       if (!userRef.current) return;
-      void (async () => {
-        await resetLocalDatabaseForLogout();
-        setUser(null);
-        setPendingAdminCount(0);
-        setSyncStatus('idle');
-        setLastSyncedAt(null);
-        showToast({ message: 'Sessione scaduta o revocata. Dati locali reimpostati.' });
-      })();
+      void handlePassiveSessionExpired('Sessione scaduta o revocata. Dati locali reimpostati.');
     });
     return () => setApiUnauthorizedHandler(null);
-  }, [showToast]);
+  }, [handlePassiveSessionExpired]);
 
-  // Bootstrap auth status on mount
+  // Bootstrap auth status on mount with instant offline-first hydration
   useEffect(() => {
     let cancelled = false;
     const init = async () => {
+      const cachedMeta = await db.syncMeta.get('state');
+      if (cancelled) return;
+
+      if (cachedMeta?.user) {
+        setUser(cachedMeta.user);
+        setLastSyncedAt(cachedMeta.lastSyncedAt);
+      }
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        setSyncStatus(cachedMeta?.user ? 'offline' : 'idle');
+        setAuthLoading(false);
+        return;
+      }
+
       try {
         const status = await api.getAuthStatus();
         if (cancelled) return;
@@ -139,19 +178,18 @@ export const AuthSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             void refreshAdminCount();
           }
         } else {
-          const existingMeta = await db.syncMeta.get('state');
-          if (existingMeta) {
-            await resetLocalDatabaseForLogout();
+          if (cachedMeta) {
+            await handlePassiveSessionExpired();
+          } else {
+            setUser(null);
+            setSyncStatus('idle');
           }
-          setUser(null);
-          setSyncStatus('idle');
         }
       } catch {
         if (cancelled) return;
-        const meta = await db.syncMeta.get('state');
-        if (meta?.user) {
-          setUser(meta.user);
-          setLastSyncedAt(meta.lastSyncedAt);
+        if (cachedMeta?.user) {
+          setUser(cachedMeta.user);
+          setLastSyncedAt(cachedMeta.lastSyncedAt);
           setSyncStatus('offline');
         } else {
           setUser(null);
@@ -167,7 +205,7 @@ export const AuthSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return () => {
       cancelled = true;
     };
-  }, [refreshAdminCount, runSyncForUser]);
+  }, [handlePassiveSessionExpired, refreshAdminCount, runSyncForUser]);
 
   // Debounced push when local data mutates
   useEffect(() => {
@@ -191,7 +229,7 @@ export const AuthSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   useEffect(() => {
     const handleOnline = async () => {
       setIsOnline(true);
-      if (userRef.current) {
+        if (userRef.current) {
         try {
           const status = await api.getAuthStatus();
           if (status.authenticated && status.user) {
@@ -199,10 +237,7 @@ export const AuthSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
             await runSyncForUser(status.user, false);
             if (status.user.role === 'admin') void refreshAdminCount();
           } else {
-            await resetLocalDatabaseForLogout();
-            setUser(null);
-            setPendingAdminCount(0);
-            setSyncStatus('idle');
+            await handlePassiveSessionExpired('Sessione scaduta.');
           }
         } catch {
           await syncNow();
@@ -228,6 +263,7 @@ export const AuthSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
+    window.addEventListener('pageshow', handleVisibility);
     document.addEventListener('visibilitychange', handleVisibility);
 
     const interval = window.setInterval(() => {
@@ -242,14 +278,19 @@ export const AuthSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('pageshow', handleVisibility);
       document.removeEventListener('visibilitychange', handleVisibility);
       window.clearInterval(interval);
     };
-  }, [refreshAdminCount, runSyncForUser, syncNow]);
+  }, [handlePassiveSessionExpired, refreshAdminCount, runSyncForUser, syncNow]);
 
   const login = useCallback(
     async (username: string, password: string): Promise<AuthUser> => {
       const res = await api.login(username, password);
+      const existingMeta = await db.syncMeta.get('state');
+      if (existingMeta?.userId && existingMeta.userId !== res.user.id) {
+        await resetLocalDatabaseForLogout();
+      }
       setUser(res.user);
       setHasUsers(true);
       await runSyncForUser(res.user, true);

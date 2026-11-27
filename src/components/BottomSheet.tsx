@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { triggerHaptic } from '../utils/soundEffects';
 
 interface BottomSheetProps {
   isOpen: boolean;
@@ -48,11 +49,11 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
 
   return (
     <div
-      className={`fixed inset-0 z-40 flex items-end justify-center bg-black/45 p-0 ${alignClass}`}
+      className={`fixed inset-0 z-40 flex items-end justify-center overscroll-contain bg-black/45 p-0 ${alignClass}`}
       onClick={onClose}
     >
       <div
-        className={`flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl animate-sheet-up md:max-h-[90vh] md:rounded-2xl md:animate-none dark:bg-[#252525] ${maxWidthClass} ${panelClassName}`}
+        className={`flex max-h-[92dvh] w-full flex-col overflow-hidden overscroll-contain rounded-t-2xl bg-white shadow-2xl animate-sheet-up md:max-h-[90vh] md:rounded-2xl md:animate-none dark:bg-[#252525] ${maxWidthClass} ${panelClassName}`}
         style={
           dragY > 0
             ? {
@@ -64,7 +65,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
         onClick={(e) => e.stopPropagation()}
       >
         <div
-          className="flex shrink-0 cursor-grab touch-none justify-center pt-2.5 pb-1.5 md:hidden"
+          className="flex shrink-0 cursor-grab touch-none justify-center pt-3 pb-2 md:hidden"
           onTouchStart={(e) => {
             if (e.touches.length !== 1) return;
             startYRef.current = e.touches[0].clientY;
@@ -78,6 +79,7 @@ export const BottomSheet: React.FC<BottomSheetProps> = ({
           onTouchEnd={() => {
             setIsDragging(false);
             if (dragY > 70) {
+              triggerHaptic(8);
               setDragY(0);
               onClose();
             } else {

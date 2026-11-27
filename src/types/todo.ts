@@ -176,6 +176,7 @@ export interface AppSettings {
   id: 'default';
   theme: 'light' | 'dark' | 'system';
   notificationsEnabled: boolean;
+  soundEnabled?: boolean;
   sampleDataDismissed: boolean;
 }
 

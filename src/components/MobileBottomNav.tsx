@@ -1,6 +1,7 @@
 import React from 'react';
 import { Calendar, CalendarDays, Inbox, Menu, Plus } from 'lucide-react';
 import type { ViewSelection } from '../types/todo';
+import { triggerHaptic } from '../utils/soundEffects';
 
 interface MobileBottomNavProps {
   activeView: ViewSelection;
@@ -41,11 +42,14 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
     }`;
 
   return (
-    <div className="md:hidden">
+    <div className="select-none md:hidden">
       {!hideFab && (
         <button
           type="button"
-          onClick={onOpenQuickAdd}
+          onClick={() => {
+            triggerHaptic(10);
+            onOpenQuickAdd();
+          }}
           aria-label="Aggiungi attività"
           className="fixed right-4 bottom-[calc(80px+env(safe-area-inset-bottom))] z-30 flex h-[60px] w-[60px] items-center justify-center rounded-full bg-[#DC4C3E] text-white shadow-lg shadow-[#DC4C3E]/35 transition-transform active:scale-95 dark:bg-[#DE4C4A]"
         >
@@ -60,7 +64,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
         <div className="grid h-[68px] grid-cols-4">
           <button
             type="button"
-            onClick={() => onSelectView({ type: 'today' })}
+            onClick={() => {
+              triggerHaptic(8);
+              onSelectView({ type: 'today' });
+            }}
             className={tabClass(isTodayActive)}
           >
             <span className="relative flex h-6 w-6 items-center justify-center">
@@ -77,7 +84,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
 
           <button
             type="button"
-            onClick={() => onSelectView({ type: 'inbox' })}
+            onClick={() => {
+              triggerHaptic(8);
+              onSelectView({ type: 'inbox' });
+            }}
             className={tabClass(isInboxActive)}
           >
             <span className="relative flex h-6 w-6 items-center justify-center">
@@ -93,7 +103,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
 
           <button
             type="button"
-            onClick={() => onSelectView({ type: 'upcoming' })}
+            onClick={() => {
+              triggerHaptic(8);
+              onSelectView({ type: 'upcoming' });
+            }}
             className={tabClass(isUpcomingActive)}
           >
             <span className="flex h-6 w-6 items-center justify-center">
@@ -104,7 +117,10 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
 
           <button
             type="button"
-            onClick={onOpenBrowse}
+            onClick={() => {
+              triggerHaptic(8);
+              onOpenBrowse();
+            }}
             className={tabClass(isBrowseActive)}
           >
             <span className="flex h-6 w-6 items-center justify-center">

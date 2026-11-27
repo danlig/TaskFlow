@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Check,
   CheckCircle2,
@@ -11,10 +12,14 @@ import {
   Search,
   SkipForward,
   Timer,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { usePomodoro, type PomodoroPhase } from '../context/PomodoroContext';
+import { db, updateSettings } from '../db/database';
 import { PRIORITY_CONFIG, type Habit, type Priority, type Project, type Task } from '../types/todo';
+import { playPomodoroCompleteSound, setSoundEnabledCache, unlockAudio } from '../utils/soundEffects';
 import { BottomSheet } from './BottomSheet';
 
 interface PomodoroWidgetProps {
@@ -82,6 +87,8 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [filterProjectId, setFilterProjectId] = useState<string>('all');
   const [filterPriority, setFilterPriority] = useState<Priority | 0>(0);
+  const settings = useLiveQuery(() => db.settings.get('default'), []);
+  const soundEnabled = settings?.soundEnabled !== false;
 
   const projectsById = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
 
@@ -133,7 +140,7 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
   return (
     <>
       {!panelOpen && !isDefaultIdle && (
-        <div className="fixed right-4 bottom-[calc(140px+env(safe-area-inset-bottom))] z-30 flex items-center gap-2 rounded-full border border-[#E5E5E5] bg-white/95 py-1.5 pr-2 pl-3 shadow-lg backdrop-blur-md md:bottom-5 dark:border-[#3A3A3A] dark:bg-[#262626]/95">
+        <div className="fixed right-4 bottom-[calc(148px+env(safe-area-inset-bottom))] z-30 flex items-center gap-2 rounded-full border border-[#E5E5E5] bg-white/95 py-1.5 pr-2 pl-3 shadow-lg backdrop-blur-md md:bottom-5 dark:border-[#3A3A3A] dark:bg-[#262626]/95">
           <button
             type="button"
             onClick={() => setPanelOpen(true)}
@@ -190,12 +197,33 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
               <Timer className="h-5 w-5 text-[#DC4C3E]" />
               <h2 className="text-base font-bold">Pomodoro Timer</h2>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               {completedPomodoros > 0 && (
                 <span className="rounded-full bg-[#DC4C3E]/15 px-2 py-0.5 text-[11px] font-semibold text-[#DC4C3E] dark:text-[#FF7A6E]">
                   {completedPomodoros} completati
                 </span>
               )}
+              <button
+                type="button"
+                onClick={async () => {
+                  const next = !soundEnabled;
+                  setSoundEnabledCache(next);
+                  await updateSettings({ soundEnabled: next });
+                  if (next) {
+                    unlockAudio();
+                    playPomodoroCompleteSound('focus', true);
+                  }
+                }}
+                title={soundEnabled ? 'Suoni timer attivi (tocca per disattivare)' : 'Suoni timer disattivati (tocca per attivare)'}
+                aria-label={soundEnabled ? 'Disattiva suoni timer' : 'Attiva suoni timer'}
+                className={`rounded-lg p-2 transition-colors md:p-1 ${
+                  soundEnabled
+                    ? 'text-[#DC4C3E] hover:bg-[#FFF0EE] dark:hover:bg-[#382725]'
+                    : 'text-[#888888] hover:bg-[#F2F2F2] dark:hover:bg-[#333333]'
+                }`}
+              >
+                {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+              </button>
               <button
                 type="button"
                 onClick={() => setPanelOpen(false)}

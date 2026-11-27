@@ -44,6 +44,7 @@ async function apiFetch<T>(
     method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     body?: unknown;
     skipUnauthorizedCallback?: boolean;
+    timeoutMs?: number;
   } = {}
 ): Promise<T> {
   const method = options.method ?? 'GET';
@@ -54,16 +55,32 @@ async function apiFetch<T>(
     headers['Content-Type'] = 'application/json';
   }
 
-  const response = await fetch(path, {
-    method,
-    credentials: 'same-origin',
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
+  const timeoutMs = options.timeoutMs ?? 10_000;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timeoutId =
+    controller && timeoutMs > 0
+      ? window.setTimeout(() => controller.abort(), timeoutMs)
+      : null;
+
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method,
+      credentials: 'same-origin',
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: controller?.signal,
+    });
+  } finally {
+    if (timeoutId !== null) {
+      window.clearTimeout(timeoutId);
+    }
+  }
 
   let payload: Record<string, unknown> | null = null;
   const contentType = response.headers.get('Content-Type') ?? '';
-  if (contentType.includes('application/json')) {
+  const isJson = contentType.includes('application/json');
+  if (isJson) {
     try {
       payload = (await response.json()) as Record<string, unknown>;
     } catch {
@@ -72,7 +89,13 @@ async function apiFetch<T>(
   }
 
   if (!response.ok) {
-    if (response.status === 401 && !options.skipUnauthorizedCallback && unauthorizedHandler) {
+    if (
+      response.status === 401 &&
+      isJson &&
+      typeof payload?.error === 'string' &&
+      !options.skipUnauthorizedCallback &&
+      unauthorizedHandler
+    ) {
       unauthorizedHandler();
     }
     const msg =
@@ -83,7 +106,11 @@ async function apiFetch<T>(
     throw new ApiError(response.status, msg, code);
   }
 
-  return (payload ?? {}) as T;
+  if (!isJson || payload === null) {
+    throw new Error('Connessione non disponibile o portale di rete rilevato');
+  }
+
+  return payload as T;
 }
 
 export interface AuthStatusResponse {
@@ -149,7 +176,10 @@ export interface SyncReplaceResponse {
 
 export const api = {
   getAuthStatus(): Promise<AuthStatusResponse> {
-    return apiFetch<AuthStatusResponse>('/api/auth/status', { skipUnauthorizedCallback: true });
+    return apiFetch<AuthStatusResponse>('/api/auth/status', {
+      skipUnauthorizedCallback: true,
+      timeoutMs: 6000,
+    });
   },
 
   register(username: string, password: string): Promise<RegisterResponse> {

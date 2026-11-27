@@ -26,6 +26,7 @@ import { bulkCompleteTasks, bulkDeleteTasks, duplicateTask, restoreTasks, undoTo
 import { isCollaborativeProject, PRIORITY_CONFIG, type Label, type Priority, type Project, type Task } from '../types/todo';
 import { addDaysISO, formatDueDateLabel, getTodayISO } from '../utils/dateUtils';
 import { formatRecurrenceItalian } from '../utils/recurrence';
+import { triggerHaptic } from '../utils/soundEffects';
 import { TaskCheckbox } from './TaskCheckbox';
 
 interface TaskItemProps {
@@ -84,19 +85,25 @@ export const TaskItem: React.FC<TaskItemProps> = ({
     startY: number;
     locked: 'horizontal' | 'vertical' | null;
     moved: boolean;
-  }>({ startX: 0, startY: 0, locked: null, moved: false });
+    thresholdHapticFired: boolean;
+  }>({ startX: 0, startY: 0, locked: null, moved: false, thresholdHapticFired: false });
   const suppressClickUntilRef = useRef(0);
 
   const openTaskMenu = useCallback(
     (x: number, y: number) => {
       const today = getTodayISO();
       const tomorrow = addDaysISO(today, 1);
+      const isTouchViewport = typeof window !== 'undefined' && window.innerWidth < 768;
 
       const items: ContextMenuItem[] = [
         {
           type: 'action',
           id: 'select',
-          label: selected ? 'Deseleziona attività' : 'Seleziona attività (Ctrl+Click)',
+          label: selected
+            ? 'Deseleziona attività'
+            : isTouchViewport
+              ? 'Seleziona attività'
+              : 'Seleziona attività (Ctrl+Click)',
           icon: selected ? (
             <CheckSquare className="h-3.5 w-3.5 text-[#DC4C3E]" />
           ) : (
@@ -320,6 +327,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
       startY: t.clientY,
       locked: null,
       moved: false,
+      thresholdHapticFired: false,
     };
   };
 
@@ -343,7 +351,14 @@ export const TaskItem: React.FC<TaskItemProps> = ({
 
     if (swipeRef.current.locked === 'horizontal') {
       swipeRef.current.moved = true;
-      setOffsetX(Math.max(-110, Math.min(110, dx)));
+      const clamped = Math.max(-110, Math.min(110, dx));
+      if (!swipeRef.current.thresholdHapticFired && Math.abs(clamped) >= 72) {
+        swipeRef.current.thresholdHapticFired = true;
+        triggerHaptic(10);
+      } else if (swipeRef.current.thresholdHapticFired && Math.abs(clamped) < 60) {
+        swipeRef.current.thresholdHapticFired = false;
+      }
+      setOffsetX(clamped);
     }
   };
 
@@ -360,14 +375,14 @@ export const TaskItem: React.FC<TaskItemProps> = ({
     setOffsetX(0);
     swipeRef.current.locked = null;
     swipeRef.current.moved = false;
+    swipeRef.current.thresholdHapticFired = false;
 
     if (!wasHorizontal || isReadOnly) return;
 
     if (currentOffset >= 72) {
-      navigator.vibrate?.(12);
       onToggleComplete(task);
     } else if (currentOffset <= -72) {
-      navigator.vibrate?.(15);
+      triggerHaptic(15);
       onDelete(task);
     }
   };

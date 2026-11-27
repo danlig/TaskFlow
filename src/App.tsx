@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { ArrowLeft, Hash, PanelLeftOpen, Search } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, CloudOff, Hash, PanelLeftOpen, RefreshCw, Search } from 'lucide-react';
 import {
   bulkDeleteProjectsCascade,
   bulkUpdateProjects,
@@ -31,10 +31,11 @@ import {
 import { api } from './api/client';
 import { clearSampleData, ensureInitialized } from './db/seed';
 import { AuthSyncProvider, useAuthSync } from './context/AuthSyncContext';
-import { ContextMenuProvider } from './context/ContextMenuContext';
+import { ContextMenuProvider, useContextMenu } from './context/ContextMenuContext';
 import { PomodoroProvider, usePomodoro } from './context/PomodoroContext';
 import { TaskSelectionProvider, useTaskSelection } from './context/TaskSelectionContext';
 import { useToast, ToastProvider } from './context/ToastContext';
+import { useBackNavigation } from './hooks/useBackNavigation';
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts';
 import { usePwaInstall } from './hooks/usePwaInstall';
 import { useTaskNotifications } from './hooks/useTaskNotifications';
@@ -49,6 +50,13 @@ import {
 } from './types/todo';
 import { addDaysISO, getTodayISO } from './utils/dateUtils';
 import { isHabitScheduledForDate } from './utils/habitStats';
+import {
+  isSameView,
+  isSecondaryMobileView,
+  popViewHistory,
+  pushViewHistory,
+} from './utils/navigationHistory';
+import { setSoundEnabledCache } from './utils/soundEffects';
 import type { TaskComposerValues } from './components/InlineTaskEditor';
 import { AccountModal } from './components/AccountModal';
 import { AdminModal } from './components/AdminModal';
@@ -82,7 +90,8 @@ import { UpcomingView } from './components/UpcomingView';
 
 const MainShell: React.FC = () => {
   const { showToast } = useToast();
-  const { user, authLoading, syncNow } = useAuthSync();
+  const { user, authLoading, isOnline, syncStatus, pendingCount, syncNow } = useAuthSync();
+  const { isOpen: contextMenuOpen, closeContextMenu } = useContextMenu();
   const { panelOpen: pomodoroOpen, setPanelOpen: setPomodoroOpen, setHabitAutoLogHandler } = usePomodoro();
   const { selectionCount: taskSelectionCount, clearSelection: clearTaskSelection } = useTaskSelection();
   const { theme, cycleTheme } = useTheme();
@@ -101,8 +110,13 @@ const MainShell: React.FC = () => {
   });
 
   const [ready, setReady] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 768);
   const [activeView, setActiveView] = useState<ViewSelection>({ type: 'today' });
+  const [viewStack, setViewStack] = useState<ViewSelection[]>([]);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
 
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [quickAddDueDateOverride, setQuickAddDueDateOverride] = useState<string | null | undefined>(
@@ -132,6 +146,35 @@ const MainShell: React.FC = () => {
     note: string;
   } | null>(null);
   const [detailTaskId, setDetailTaskId] = useState<string | null>(null);
+  const [taskDetailHistory, setTaskDetailHistory] = useState<string[]>([]);
+
+  useEffect(() => {
+    const onResize = () => setIsMobileViewport(window.innerWidth < 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Handle PWA shortcut query parameters (?action=quick-add|pomodoro, ?view=...)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    const action = url.searchParams.get('action');
+    const viewParam = url.searchParams.get('view');
+    if (!action && !viewParam) return;
+
+    if (viewParam === 'today' || viewParam === 'inbox' || viewParam === 'upcoming' || viewParam === 'habits' || viewParam === 'calendar') {
+      setActiveView({ type: viewParam });
+    }
+    if (action === 'quick-add') {
+      setQuickAddOpen(true);
+    } else if (action === 'pomodoro') {
+      setPomodoroOpen(true);
+    }
+
+    url.searchParams.delete('action');
+    url.searchParams.delete('view');
+    window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+  }, [setPomodoroOpen]);
 
   useEffect(() => {
     setHabitAutoLogHandler((habit, date, note) => {
@@ -195,6 +238,53 @@ const MainShell: React.FC = () => {
   const habits = useLiveQuery(() => db.habits.orderBy('order').toArray(), []) ?? [];
   const habitCheckIns = useLiveQuery(() => db.habitCheckIns.toArray(), []) ?? [];
   const settings = useLiveQuery(() => db.settings.get('default'), []);
+
+  useEffect(() => {
+    if (settings) {
+      setSoundEnabledCache(settings.soundEnabled !== false);
+    }
+  }, [settings]);
+
+  const navigateToView = useCallback(
+    (nextView: ViewSelection) => {
+      if (isSameView(activeView, nextView)) {
+        mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      setViewStack((prev) => pushViewHistory(prev, activeView, nextView));
+      setActiveView(nextView);
+    },
+    [activeView]
+  );
+
+  const navigateBackView = useCallback(() => {
+    setViewStack((prev) => {
+      const { nextView, nextStack } = popViewHistory(prev, activeView);
+      setActiveView(nextView);
+      return nextStack;
+    });
+  }, [activeView]);
+
+  const openTaskDetail = useCallback(
+    (task: Task) => {
+      setDetailTaskId((prevId) => {
+        if (prevId && prevId !== task.id) {
+          setTaskDetailHistory((hist) => [...hist, prevId]);
+        }
+        return task.id;
+      });
+    },
+    []
+  );
+
+  const closeTaskDetail = useCallback(() => {
+    setDetailTaskId(null);
+    setTaskDetailHistory([]);
+  }, []);
+
+  useEffect(() => {
+    mainScrollRef.current?.scrollTo({ top: 0 });
+  }, [activeView]);
 
   const detailHabit = useMemo(
     () => (detailHabitId ? habits.find((h) => h.id === detailHabitId) ?? null : null),
@@ -293,37 +383,171 @@ const MainShell: React.FC = () => {
     Boolean(detailTaskId) ||
     pomodoroOpen;
 
-  const closeAllModals = useCallback(() => {
-    setQuickAddOpen(false);
-    setSearchOpen(false);
-    setModeSwitcherOpen(false);
-    setSettingsOpen(false);
-    setAccountOpen(false);
-    setAdminOpen(false);
-    setJoinProjectOpen(false);
-    setShareProjectId(null);
-    setShareFolderId(null);
-    setProjectModalOpen(false);
-    setFolderModalOpen(false);
-    setHabitModalOpen(false);
-    setDetailHabitId(null);
-    setHabitNotePrompt(null);
-    setDetailTaskId(null);
-    setPomodoroOpen(false);
-  }, [setPomodoroOpen]);
-
-  const handleEscape = useCallback(() => {
-    if (hasOpenModal) {
-      closeAllModals();
+  const popTopmostLayer = useCallback(() => {
+    if (contextMenuOpen) {
+      closeContextMenu();
+      return;
+    }
+    if (habitNotePrompt) {
+      setHabitNotePrompt(null);
+      return;
+    }
+    if (habitModalOpen) {
+      setHabitModalOpen(false);
+      return;
+    }
+    if (adminOpen) {
+      setAdminOpen(false);
+      return;
+    }
+    if (shareProjectId) {
+      setShareProjectId(null);
+      return;
+    }
+    if (shareFolderId) {
+      setShareFolderId(null);
+      return;
+    }
+    if (joinProjectOpen) {
+      setJoinProjectOpen(false);
+      return;
+    }
+    if (projectModalOpen) {
+      setProjectModalOpen(false);
+      return;
+    }
+    if (folderModalOpen) {
+      setFolderModalOpen(false);
+      return;
+    }
+    if (accountOpen) {
+      if (!user?.mustChangePassword) {
+        setAccountOpen(false);
+      }
+      return;
+    }
+    if (settingsOpen) {
+      setSettingsOpen(false);
+      return;
+    }
+    if (detailTaskId) {
+      if (taskDetailHistory.length > 0) {
+        const prevTaskId = taskDetailHistory[taskDetailHistory.length - 1];
+        setTaskDetailHistory((hist) => hist.slice(0, -1));
+        setDetailTaskId(prevTaskId);
+      } else {
+        setDetailTaskId(null);
+      }
+      return;
+    }
+    if (detailHabitId) {
+      setDetailHabitId(null);
+      return;
+    }
+    if (pomodoroOpen) {
+      setPomodoroOpen(false);
+      return;
+    }
+    if (quickAddOpen) {
+      setQuickAddOpen(false);
+      setQuickAddDueDateOverride(undefined);
+      setQuickAddDueTimeOverride(null);
+      return;
+    }
+    if (searchOpen) {
+      setSearchOpen(false);
+      return;
+    }
+    if (modeSwitcherOpen) {
+      setModeSwitcherOpen(false);
       return;
     }
     if (taskSelectionCount > 0) {
       clearTaskSelection();
+      return;
     }
     if (selectedProjectIds.size > 0) {
       setSelectedProjectIds(new Set());
+      return;
     }
-  }, [clearTaskSelection, closeAllModals, hasOpenModal, selectedProjectIds.size, taskSelectionCount]);
+    if (isMobileViewport && sidebarOpen) {
+      setSidebarOpen(false);
+      return;
+    }
+    if (viewStack.length > 0 || activeView.type !== 'today') {
+      navigateBackView();
+      return;
+    }
+    if (publicShareToken) {
+      setPublicShareToken(null);
+      if (typeof window !== 'undefined' && window.location.search.includes('share=')) {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('share');
+        window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+      }
+    }
+  }, [
+    accountOpen,
+    activeView.type,
+    adminOpen,
+    clearTaskSelection,
+    closeContextMenu,
+    contextMenuOpen,
+    detailHabitId,
+    detailTaskId,
+    folderModalOpen,
+    habitModalOpen,
+    habitNotePrompt,
+    isMobileViewport,
+    joinProjectOpen,
+    modeSwitcherOpen,
+    navigateBackView,
+    pomodoroOpen,
+    projectModalOpen,
+    publicShareToken,
+    quickAddOpen,
+    searchOpen,
+    selectedProjectIds.size,
+    setPomodoroOpen,
+    settingsOpen,
+    shareFolderId,
+    shareProjectId,
+    sidebarOpen,
+    taskDetailHistory,
+    taskSelectionCount,
+    user?.mustChangePassword,
+    viewStack.length,
+  ]);
+
+  const backDepth =
+    (contextMenuOpen ? 1 : 0) +
+    (habitNotePrompt ? 1 : 0) +
+    (habitModalOpen ? 1 : 0) +
+    (adminOpen ? 1 : 0) +
+    (shareProjectId ? 1 : 0) +
+    (shareFolderId ? 1 : 0) +
+    (joinProjectOpen ? 1 : 0) +
+    (projectModalOpen ? 1 : 0) +
+    (folderModalOpen ? 1 : 0) +
+    (accountOpen && !user?.mustChangePassword ? 1 : 0) +
+    (settingsOpen ? 1 : 0) +
+    (detailTaskId ? 1 + taskDetailHistory.length : 0) +
+    (detailHabitId ? 1 : 0) +
+    (pomodoroOpen ? 1 : 0) +
+    (quickAddOpen ? 1 : 0) +
+    (searchOpen ? 1 : 0) +
+    (modeSwitcherOpen ? 1 : 0) +
+    (taskSelectionCount > 0 ? 1 : 0) +
+    (selectedProjectIds.size > 0 ? 1 : 0) +
+    (isMobileViewport && sidebarOpen ? 1 : 0) +
+    (viewStack.length > 0 ? viewStack.length : activeView.type !== 'today' ? 1 : 0) +
+    (publicShareToken ? 1 : 0);
+
+  useBackNavigation(backDepth, popTopmostLayer);
+
+  const handleEscape = useCallback(() => {
+    popTopmostLayer();
+  }, [popTopmostLayer]);
 
   useKeyboardShortcuts({
     onQuickAdd: openQuickAddDefault,
@@ -505,29 +729,31 @@ const MainShell: React.FC = () => {
   };
 
   const mobileHeader = useMemo(() => {
+    const showBack = isSecondaryMobileView(activeView);
     switch (activeView.type) {
       case 'today':
-        return { title: 'Oggi' };
+        return { title: 'Oggi', showBack };
       case 'inbox':
-        return { title: 'Inbox' };
+        return { title: 'Inbox', showBack };
       case 'upcoming':
-        return { title: 'Prossimi' };
+        return { title: 'Prossimi', showBack };
       case 'calendar':
-        return { title: 'Calendario' };
+        return { title: 'Calendario', showBack };
       case 'eisenhower':
-        return { title: 'Matrice Eisenhower' };
+        return { title: 'Matrice Eisenhower', showBack };
       case 'habits':
-        return { title: 'Abitudini' };
+        return { title: 'Abitudini', showBack };
       case 'filters-labels':
-        return { title: 'Filtri ed etichette' };
+        return { title: 'Filtri ed etichette', showBack };
       case 'completed':
-        return { title: 'Completati' };
+        return { title: 'Completati', showBack };
       case 'project': {
         const proj = projects.find((p) => p.id === activeView.projectId);
         return {
           title: proj?.name ?? 'Progetto',
           projectColor: proj?.color,
           projectEmoji: proj?.emoji ?? null,
+          showBack,
         };
       }
       case 'filter': {
@@ -578,7 +804,7 @@ const MainShell: React.FC = () => {
             onCreateTask={handleCreateTask}
             onUpdateTask={handleUpdateTask}
             onToggleComplete={handleToggleComplete}
-            onOpenDetail={(t) => setDetailTaskId(t.id)}
+            onOpenDetail={openTaskDetail}
             onDeleteTask={handleDeleteTask}
           />
         );
@@ -595,7 +821,7 @@ const MainShell: React.FC = () => {
             onCreateTask={handleCreateTask}
             onUpdateTask={handleUpdateTask}
             onToggleComplete={handleToggleComplete}
-            onOpenDetail={(t) => setDetailTaskId(t.id)}
+            onOpenDetail={openTaskDetail}
             onDeleteTask={handleDeleteTask}
             onRescheduleOverdue={handleRescheduleOverdue}
             onOpenHabitDetail={(h) => setDetailHabitId(h.id)}
@@ -613,7 +839,7 @@ const MainShell: React.FC = () => {
             onCreateTask={handleCreateTask}
             onUpdateTask={handleUpdateTask}
             onToggleComplete={handleToggleComplete}
-            onOpenDetail={(t) => setDetailTaskId(t.id)}
+            onOpenDetail={openTaskDetail}
             onDeleteTask={handleDeleteTask}
             onRescheduleOverdue={handleRescheduleOverdue}
           />
@@ -625,7 +851,7 @@ const MainShell: React.FC = () => {
             projects={projects}
             subtaskStatsByParent={subtaskStatsByParent}
             onToggleComplete={handleToggleComplete}
-            onOpenDetail={(t) => setDetailTaskId(t.id)}
+            onOpenDetail={openTaskDetail}
             onQuickAddAtSlot={(dueDate, dueTime) => {
               setQuickAddDueDateOverride(dueDate);
               setQuickAddDueTimeOverride(dueTime);
@@ -642,7 +868,7 @@ const MainShell: React.FC = () => {
             labels={labels}
             onCreateTask={handleCreateTask}
             onToggleComplete={handleToggleComplete}
-            onOpenDetail={(t) => setDetailTaskId(t.id)}
+            onOpenDetail={openTaskDetail}
           />
         );
       case 'habits':
@@ -678,9 +904,9 @@ const MainShell: React.FC = () => {
             labels={labels}
             filters={filters}
             subtaskStatsByParent={subtaskStatsByParent}
-            onSelectView={setActiveView}
+            onSelectView={navigateToView}
             onToggleComplete={handleToggleComplete}
-            onOpenDetail={(t) => setDetailTaskId(t.id)}
+            onOpenDetail={openTaskDetail}
             onDeleteTask={handleDeleteTask}
           />
         );
@@ -694,9 +920,9 @@ const MainShell: React.FC = () => {
             labels={labels}
             filters={filters}
             subtaskStatsByParent={subtaskStatsByParent}
-            onSelectView={setActiveView}
+            onSelectView={navigateToView}
             onToggleComplete={handleToggleComplete}
-            onOpenDetail={(t) => setDetailTaskId(t.id)}
+            onOpenDetail={openTaskDetail}
             onDeleteTask={handleDeleteTask}
           />
         );
@@ -710,9 +936,9 @@ const MainShell: React.FC = () => {
             labels={labels}
             filters={filters}
             subtaskStatsByParent={subtaskStatsByParent}
-            onSelectView={setActiveView}
+            onSelectView={navigateToView}
             onToggleComplete={handleToggleComplete}
-            onOpenDetail={(t) => setDetailTaskId(t.id)}
+            onOpenDetail={openTaskDetail}
             onDeleteTask={handleDeleteTask}
           />
         );
@@ -723,7 +949,7 @@ const MainShell: React.FC = () => {
             projects={projects}
             labels={labels}
             onToggleComplete={handleToggleComplete}
-            onOpenDetail={(t) => setDetailTaskId(t.id)}
+            onOpenDetail={openTaskDetail}
             onDelete={handleDeleteTask}
           />
         );
@@ -750,7 +976,7 @@ const MainShell: React.FC = () => {
             onCreateTask={handleCreateTask}
             onUpdateTask={handleUpdateTask}
             onToggleComplete={handleToggleComplete}
-            onOpenDetail={(t) => setDetailTaskId(t.id)}
+            onOpenDetail={openTaskDetail}
             onDeleteTask={handleDeleteTask}
           />
         );
@@ -765,7 +991,7 @@ const MainShell: React.FC = () => {
         onCloseMobile={() => setSidebarOpen(false)}
         onToggleCollapse={() => setSidebarOpen(false)}
         activeView={activeView}
-        onSelectView={setActiveView}
+        onSelectView={navigateToView}
         onOpenQuickAdd={openQuickAddDefault}
         onOpenSearch={() => setSearchOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -870,7 +1096,7 @@ const MainShell: React.FC = () => {
               {mobileHeader.showBack && (
                 <button
                   type="button"
-                  onClick={() => setActiveView({ type: 'filters-labels' })}
+                  onClick={navigateBackView}
                   className="-ml-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#555555] active:bg-[#F2F2F2] dark:text-[#BBBBBB] dark:active:bg-[#2C2C2C]"
                   aria-label="Indietro"
                 >
@@ -893,7 +1119,42 @@ const MainShell: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center md:hidden">
+          <div className="flex items-center gap-1 md:hidden">
+            {(!isOnline || syncStatus === 'offline') && (
+              <button
+                type="button"
+                onClick={() => (user ? setAccountOpen(true) : setSettingsOpen(true))}
+                className="inline-flex items-center gap-1 rounded-full bg-[#EB8909]/15 px-2.5 py-1 text-[11px] font-semibold text-[#AD6200] active:opacity-80 dark:text-[#FFB84D]"
+                title="Modalità offline attiva"
+              >
+                <CloudOff className="h-3.5 w-3.5" />
+                <span>Offline</span>
+                {pendingCount > 0 && (
+                  <span className="rounded-full bg-[#EB8909] px-1.5 text-[10px] font-bold text-white">
+                    {pendingCount}
+                  </span>
+                )}
+              </button>
+            )}
+            {isOnline && user && syncStatus === 'syncing' && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full bg-[#246FE0]/10 px-2 py-1 text-[11px] font-semibold text-[#246FE0] dark:text-[#6EA8FF]"
+                aria-label="Sincronizzazione in corso"
+              >
+                <RefreshCw className="h-3 w-3 animate-spin" />
+              </span>
+            )}
+            {isOnline && syncStatus === 'error' && (
+              <button
+                type="button"
+                onClick={() => (user ? void syncNow() : setAccountOpen(true))}
+                className="inline-flex items-center gap-1 rounded-full bg-[#D1453B]/12 px-2.5 py-1 text-[11px] font-semibold text-[#D1453B] dark:text-[#FF7A6E]"
+                title="Errore sincronizzazione · Tocca per riprovare"
+              >
+                <AlertTriangle className="h-3.5 w-3.5" />
+                <span>Sync</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
@@ -905,7 +1166,10 @@ const MainShell: React.FC = () => {
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto pb-[calc(92px+env(safe-area-inset-bottom))] md:pb-0">
+        <main
+          ref={mainScrollRef}
+          className="flex-1 overflow-y-auto overscroll-contain pb-[calc(92px+env(safe-area-inset-bottom))] md:pb-0"
+        >
           {renderMainView()}
         </main>
       </div>
@@ -913,10 +1177,10 @@ const MainShell: React.FC = () => {
       <MobileBottomNav
         activeView={activeView}
         sidebarOpen={sidebarOpen}
-        hideFab={sidebarOpen || hasOpenModal}
+        hideFab={sidebarOpen || hasOpenModal || taskSelectionCount > 0}
         counts={counts}
         onSelectView={(view) => {
-          setActiveView(view);
+          navigateToView(view);
           setSidebarOpen(false);
         }}
         onOpenBrowse={() => setSidebarOpen(true)}
@@ -950,8 +1214,8 @@ const MainShell: React.FC = () => {
         labels={labels}
         onToggleComplete={handleToggleComplete}
         onDeleteTask={handleDeleteTask}
-        onSelectTask={(t) => setDetailTaskId(t.id)}
-        onClose={() => setDetailTaskId(null)}
+        onSelectTask={openTaskDetail}
+        onClose={closeTaskDetail}
       />
 
       <SearchModal
@@ -960,8 +1224,8 @@ const MainShell: React.FC = () => {
         projects={projects}
         labels={labels}
         onToggleComplete={handleToggleComplete}
-        onSelectTask={(t) => setDetailTaskId(t.id)}
-        onSelectView={setActiveView}
+        onSelectTask={openTaskDetail}
+        onSelectView={navigateToView}
         onClose={() => setSearchOpen(false)}
       />
 
@@ -1041,7 +1305,7 @@ const MainShell: React.FC = () => {
       <ModeSwitcherModal
         isOpen={modeSwitcherOpen}
         projects={projects}
-        onSelectView={setActiveView}
+        onSelectView={navigateToView}
         onOpenPomodoro={() => setPomodoroOpen(true)}
         onClose={() => setModeSwitcherOpen(false)}
       />
@@ -1094,7 +1358,7 @@ const MainShell: React.FC = () => {
       <BulkActionBar
         tasks={tasks}
         projects={projects}
-        onOpenDetail={(t) => setDetailTaskId(t.id)}
+        onOpenDetail={openTaskDetail}
       />
     </div>
   );

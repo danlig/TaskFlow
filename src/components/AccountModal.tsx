@@ -44,6 +44,7 @@ export const AccountModal: React.FC<AccountModalProps> = ({
   const {
     user,
     hasUsers,
+    isOnline,
     syncStatus,
     syncError,
     lastSyncedAt,
@@ -296,6 +297,15 @@ export const AccountModal: React.FC<AccountModalProps> = ({
                     ? 'Nessun account presente: il primo account registrato verrà attivato subito come Amministratore.'
                     : 'Crea un account con username e password. I nuovi account richiedono l’approvazione dell’amministratore.'}
               </div>
+
+              {!isOnline && (
+                <div className="flex items-center gap-2 rounded-xl border border-[#EB8909]/40 bg-[#EB8909]/10 px-3 py-2.5 text-xs text-[#9C5700] dark:text-[#FFC069]">
+                  <CloudOff className="h-4 w-4 shrink-0" />
+                  <span>
+                    Sei offline: TaskFlow continua a funzionare in locale per attività, progetti e abitudini. L’accesso all’account richiede una connessione internet.
+                  </span>
+                </div>
+              )}
 
               <form onSubmit={handleAuthSubmit} className="space-y-3">
                 <div>

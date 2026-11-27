@@ -16,7 +16,11 @@ export function useTheme() {
       root.classList.toggle('dark', isDark);
       const metaTheme = document.querySelector('meta[name="theme-color"]');
       if (metaTheme) {
-        metaTheme.setAttribute('content', isDark ? '#1E1E1E' : '#DC4C3E');
+        metaTheme.setAttribute('content', isDark ? '#1E1E1E' : '#FFFFFF');
+      }
+      const metaStatusStyle = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+      if (metaStatusStyle) {
+        metaStatusStyle.setAttribute('content', isDark ? 'black-translucent' : 'default');
       }
     };
 

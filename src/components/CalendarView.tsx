@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DndContext,
   DragOverlay,
@@ -13,8 +13,10 @@ import {
 } from '@dnd-kit/core';
 import {
   CalendarRange,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   Clock,
   GripVertical,
   Minus,
@@ -368,8 +370,19 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [backlogQuery, setBacklogQuery] = useState('');
   const [backlogProjectId, setBacklogProjectId] = useState<string>('all');
   const [backlogPriority, setBacklogPriority] = useState<Priority | 0>(0);
+  const [mobileBacklogOpen, setMobileBacklogOpen] = useState(false);
 
   const [activeDragTaskId, setActiveDragTaskId] = useState<string | null>(null);
+  const timeGridRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = timeGridRef.current;
+    if (!el) return;
+    const nowHour = new Date().getHours();
+    const targetHour = Math.max(hourRange.startHour, Math.min(hourRange.endHour - 2, nowHour >= 7 ? nowHour - 1 : 8));
+    const offsetSlots = (targetHour - hourRange.startHour) * 2;
+    el.scrollTop = Math.max(0, offsetSlots * SLOT_HEIGHT_PX);
+  }, [hourRange.endHour, hourRange.startHour]);
 
   useEffect(() => {
     try {
@@ -645,96 +658,124 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
         {/* Main layout: backlog + hourly grid */}
         <div className="flex flex-1 flex-col overflow-hidden lg:flex-row">
-          {/* Backlog panel with search & filters */}
-          <aside className="flex max-h-[250px] shrink-0 flex-col border-b border-[#EEEEEE] bg-[#FCFAF8] lg:max-h-none lg:w-76 lg:border-r lg:border-b-0 dark:border-[#2F2F2F] dark:bg-[#232323]">
-            <div className="space-y-2 border-b border-[#EEEEEE] px-3.5 py-2.5 dark:border-[#2F2F2F]">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold">Da pianificare ({backlogTasks.length})</span>
-                <div className="inline-flex rounded-md bg-[#EFECE7] p-0.5 text-[11px] dark:bg-[#303030]">
-                  <button
-                    type="button"
-                    onClick={() => setBacklogFilter('unscheduled')}
-                    className={`rounded px-2 py-0.5 font-medium ${
-                      backlogFilter === 'unscheduled'
-                        ? 'bg-white text-[#202020] shadow-2xs dark:bg-[#1E1E1E] dark:text-white'
-                        : 'text-[#666666] dark:text-[#AAAAAA]'
-                    }`}
+          {/* Backlog panel with search & filters (collapsible on mobile/tablet) */}
+          <aside
+            className={`flex shrink-0 flex-col border-b border-[#EEEEEE] bg-[#FCFAF8] lg:max-h-none lg:w-76 lg:border-r lg:border-b-0 dark:border-[#2F2F2F] dark:bg-[#232323] ${
+              mobileBacklogOpen ? 'max-h-[270px]' : ''
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => setMobileBacklogOpen((v) => !v)}
+              className="flex w-full items-center justify-between px-3.5 py-2.5 text-left lg:hidden"
+            >
+              <span className="text-xs font-bold">Da pianificare ({backlogTasks.length})</span>
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#DC4C3E]">
+                {mobileBacklogOpen ? 'Nascondi' : 'Mostra'}
+                {mobileBacklogOpen ? (
+                  <ChevronUp className="h-4 w-4" />
+                ) : (
+                  <ChevronDown className="h-4 w-4" />
+                )}
+              </span>
+            </button>
+
+            <div
+              className={`${
+                mobileBacklogOpen ? 'flex' : 'hidden'
+              } min-h-0 flex-1 flex-col border-t border-[#EEEEEE] lg:flex lg:border-t-0 dark:border-[#2F2F2F]`}
+            >
+              <div className="space-y-2 border-b border-[#EEEEEE] px-3.5 py-2.5 dark:border-[#2F2F2F]">
+                <div className="flex items-center justify-between">
+                  <span className="hidden text-xs font-bold lg:inline">
+                    Da pianificare ({backlogTasks.length})
+                  </span>
+                  <div className="inline-flex rounded-md bg-[#EFECE7] p-0.5 text-[11px] dark:bg-[#303030]">
+                    <button
+                      type="button"
+                      onClick={() => setBacklogFilter('unscheduled')}
+                      className={`rounded px-2 py-0.5 font-medium ${
+                        backlogFilter === 'unscheduled'
+                          ? 'bg-white text-[#202020] shadow-2xs dark:bg-[#1E1E1E] dark:text-white'
+                          : 'text-[#666666] dark:text-[#AAAAAA]'
+                      }`}
+                    >
+                      Senza orario
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBacklogFilter('all')}
+                      className={`rounded px-2 py-0.5 font-medium ${
+                        backlogFilter === 'all'
+                          ? 'bg-white text-[#202020] shadow-2xs dark:bg-[#1E1E1E] dark:text-white'
+                          : 'text-[#666666] dark:text-[#AAAAAA]'
+                      }`}
+                    >
+                      Tutte
+                    </button>
+                  </div>
+                </div>
+
+                <div className="relative">
+                  <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-[#888888]" />
+                  <input
+                    type="text"
+                    value={backlogQuery}
+                    onChange={(e) => setBacklogQuery(e.target.value)}
+                    placeholder="Filtra per testo..."
+                    className="w-full rounded-lg border border-[#E0E0E0] bg-white py-1.5 pr-2 pl-8 text-xs outline-none focus:border-[#DC4C3E] dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <select
+                    value={backlogProjectId}
+                    onChange={(e) => setBacklogProjectId(e.target.value)}
+                    className="rounded-lg border border-[#E0E0E0] bg-white px-2 py-1 text-[11px] outline-none dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
                   >
-                    Senza orario
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBacklogFilter('all')}
-                    className={`rounded px-2 py-0.5 font-medium ${
-                      backlogFilter === 'all'
-                        ? 'bg-white text-[#202020] shadow-2xs dark:bg-[#1E1E1E] dark:text-white'
-                        : 'text-[#666666] dark:text-[#AAAAAA]'
-                    }`}
+                    <option value="all">Tutti i progetti</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={backlogPriority}
+                    onChange={(e) => setBacklogPriority(Number(e.target.value) as Priority | 0)}
+                    className="rounded-lg border border-[#E0E0E0] bg-white px-2 py-1 text-[11px] outline-none dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
                   >
-                    Tutte
-                  </button>
+                    <option value={0}>Tutte le priorità</option>
+                    <option value={1}>Priorità 1</option>
+                    <option value={2}>Priorità 2</option>
+                    <option value={3}>Priorità 3</option>
+                    <option value={4}>Priorità 4</option>
+                  </select>
                 </div>
               </div>
 
-              <div className="relative">
-                <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-[#888888]" />
-                <input
-                  type="text"
-                  value={backlogQuery}
-                  onChange={(e) => setBacklogQuery(e.target.value)}
-                  placeholder="Filtra per testo..."
-                  className="w-full rounded-lg border border-[#E0E0E0] bg-white py-1.5 pr-2 pl-8 text-xs outline-none focus:border-[#DC4C3E] dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
-                />
+              <div className="flex-1 space-y-2 overflow-y-auto overscroll-contain p-3">
+                {backlogTasks.length === 0 ? (
+                  <p className="py-4 text-center text-xs text-[#888888]">
+                    Nessuna attività da mostrare con questi filtri.
+                  </p>
+                ) : (
+                  backlogTasks.map((t) => (
+                    <DraggableBacklogCard
+                      key={t.id}
+                      task={t}
+                      project={projectsById.get(t.projectId)}
+                      estimatedMinutes={getEstimatedMinutes(t)}
+                      onOpenDetail={onOpenDetail}
+                    />
+                  ))
+                )}
               </div>
-
-              <div className="grid grid-cols-2 gap-1.5">
-                <select
-                  value={backlogProjectId}
-                  onChange={(e) => setBacklogProjectId(e.target.value)}
-                  className="rounded-lg border border-[#E0E0E0] bg-white px-2 py-1 text-[11px] outline-none dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
-                >
-                  <option value="all">Tutti i progetti</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={backlogPriority}
-                  onChange={(e) => setBacklogPriority(Number(e.target.value) as Priority | 0)}
-                  className="rounded-lg border border-[#E0E0E0] bg-white px-2 py-1 text-[11px] outline-none dark:border-[#3A3A3A] dark:bg-[#1E1E1E]"
-                >
-                  <option value={0}>Tutte le priorità</option>
-                  <option value={1}>Priorità 1</option>
-                  <option value={2}>Priorità 2</option>
-                  <option value={3}>Priorità 3</option>
-                  <option value={4}>Priorità 4</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="flex-1 space-y-2 overflow-y-auto p-3">
-              {backlogTasks.length === 0 ? (
-                <p className="py-4 text-center text-xs text-[#888888]">
-                  Nessuna attività da mostrare con questi filtri.
-                </p>
-              ) : (
-                backlogTasks.map((t) => (
-                  <DraggableBacklogCard
-                    key={t.id}
-                    task={t}
-                    project={projectsById.get(t.projectId)}
-                    estimatedMinutes={getEstimatedMinutes(t)}
-                    onOpenDetail={onOpenDetail}
-                  />
-                ))
-              )}
             </div>
           </aside>
 
           {/* Time grid */}
-          <div className="flex-1 overflow-auto">
+          <div ref={timeGridRef} className="flex-1 overflow-auto overscroll-contain">
             <div className={mode === 'week' ? 'min-w-[720px]' : 'w-full'}>
               {/* Day headers */}
               <div

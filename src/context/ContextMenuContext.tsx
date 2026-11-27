@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { triggerHaptic } from '../utils/soundEffects';
 
 export type ContextMenuItem =
   | {
@@ -43,6 +44,7 @@ interface MenuState {
 }
 
 interface ContextMenuContextValue {
+  isOpen: boolean;
   openContextMenu: (x: number, y: number, items: ContextMenuItem[], title?: string) => void;
   closeContextMenu: () => void;
 }
@@ -52,6 +54,9 @@ const ContextMenuContext = createContext<ContextMenuContextValue | null>(null);
 export const ContextMenuProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [pos, setPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
+  const [isMobileSheet, setIsMobileSheet] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
   const menuRef = useRef<HTMLDivElement>(null);
 
   const closeContextMenu = useCallback(() => {
@@ -61,6 +66,8 @@ export const ContextMenuProvider: React.FC<{ children: React.ReactNode }> = ({ c
   const openContextMenu = useCallback(
     (x: number, y: number, items: ContextMenuItem[], title?: string) => {
       if (items.length === 0) return;
+      const mobile = typeof window !== 'undefined' && window.innerWidth < 768;
+      setIsMobileSheet(mobile);
       setPos({ left: x, top: y });
       setMenu({ x, y, title, items });
     },
@@ -68,13 +75,13 @@ export const ContextMenuProvider: React.FC<{ children: React.ReactNode }> = ({ c
   );
 
   useLayoutEffect(() => {
-    if (!menu || !menuRef.current) return;
+    if (!menu || !menuRef.current || isMobileSheet) return;
     const rect = menuRef.current.getBoundingClientRect();
     const pad = 10;
     const left = Math.max(pad, Math.min(menu.x, window.innerWidth - rect.width - pad));
     const top = Math.max(pad, Math.min(menu.y, window.innerHeight - rect.height - pad));
     setPos({ left, top });
-  }, [menu]);
+  }, [isMobileSheet, menu]);
 
   useEffect(() => {
     if (!menu) return;
@@ -89,20 +96,22 @@ export const ContextMenuProvider: React.FC<{ children: React.ReactNode }> = ({ c
     };
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('resize', handleScrollOrResize);
-    window.addEventListener('scroll', handleScrollOrResize, true);
+    if (!isMobileSheet) {
+      window.addEventListener('scroll', handleScrollOrResize, true);
+    }
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('resize', handleScrollOrResize);
       window.removeEventListener('scroll', handleScrollOrResize, true);
     };
-  }, [menu]);
+  }, [isMobileSheet, menu]);
 
   return (
-    <ContextMenuContext.Provider value={{ openContextMenu, closeContextMenu }}>
+    <ContextMenuContext.Provider value={{ isOpen: Boolean(menu), openContextMenu, closeContextMenu }}>
       {children}
       {menu && (
         <div
-          className="fixed inset-0 z-50"
+          className={`fixed inset-0 z-50 ${isMobileSheet ? 'bg-black/45' : ''}`}
           onClick={closeContextMenu}
           onContextMenu={(e) => {
             e.preventDefault();
@@ -112,33 +121,42 @@ export const ContextMenuProvider: React.FC<{ children: React.ReactNode }> = ({ c
           <div
             ref={menuRef}
             onClick={(e) => e.stopPropagation()}
-            style={{ left: pos.left, top: pos.top }}
-            className="fixed w-60 rounded-2xl border border-[#E5E5E5] bg-white p-1.5 text-xs shadow-2xl dark:border-[#3A3A3A] dark:bg-[#262626] dark:text-[#EDEDED]"
+            style={isMobileSheet ? undefined : { left: pos.left, top: pos.top }}
+            className={
+              isMobileSheet
+                ? 'fixed inset-x-0 bottom-0 max-h-[80dvh] overflow-y-auto overscroll-contain rounded-t-2xl border-t border-[#E5E5E5] bg-white px-3 pt-2 pb-[calc(16px+env(safe-area-inset-bottom))] text-sm shadow-2xl animate-sheet-up dark:border-[#3A3A3A] dark:bg-[#262626] dark:text-[#EDEDED]'
+                : 'fixed w-60 rounded-2xl border border-[#E5E5E5] bg-white p-1.5 text-xs shadow-2xl dark:border-[#3A3A3A] dark:bg-[#262626] dark:text-[#EDEDED]'
+            }
           >
+            {isMobileSheet && (
+              <div className="mb-1.5 flex justify-center">
+                <span className="h-1 w-10 rounded-full bg-[#D0D0D0] dark:bg-[#555555]" />
+              </div>
+            )}
             {menu.title && (
-              <div className="truncate border-b border-[#F0F0F0] px-2.5 py-1.5 text-[11px] font-semibold text-[#777777] dark:border-[#333333] dark:text-[#999999]">
+              <div className="truncate border-b border-[#F0F0F0] px-2.5 py-2 text-xs font-semibold text-[#777777] md:py-1.5 md:text-[11px] dark:border-[#333333] dark:text-[#999999]">
                 {menu.title}
               </div>
             )}
 
-            <div className="mt-0.5 space-y-0.5">
+            <div className="mt-1 space-y-0.5 md:mt-0.5">
               {menu.items.map((item) => {
                 if (item.type === 'divider') {
                   return (
                     <div
                       key={item.id}
-                      className="my-1 border-t border-[#F0F0F0] dark:border-[#333333]"
+                      className="my-1.5 border-t border-[#F0F0F0] md:my-1 dark:border-[#333333]"
                     />
                   );
                 }
 
                 if (item.type === 'row') {
                   return (
-                    <div key={item.id} className="px-2 py-1.5">
-                      <div className="mb-1 text-[10px] font-semibold tracking-wide text-[#888888] uppercase">
+                    <div key={item.id} className="px-2 py-2 md:py-1.5">
+                      <div className="mb-1.5 text-[11px] font-semibold tracking-wide text-[#888888] uppercase md:mb-1 md:text-[10px]">
                         {item.label}
                       </div>
-                      <div className="flex flex-wrap gap-1">
+                      <div className="flex flex-wrap gap-1.5 md:gap-1">
                         {item.actions.map((act) => (
                           <button
                             key={act.id}
@@ -154,7 +172,7 @@ export const ContextMenuProvider: React.FC<{ children: React.ReactNode }> = ({ c
                                   ? { color: act.color }
                                   : undefined
                             }
-                            className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                            className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors md:px-2 md:py-1 md:text-[11px] ${
                               act.active
                                 ? 'border-current bg-[#DC4C3E]/10 text-[#DC4C3E]'
                                 : 'border-[#E5E5E5] hover:bg-[#F5F5F5] dark:border-[#3A3A3A] dark:hover:bg-[#333333]'
@@ -177,7 +195,7 @@ export const ContextMenuProvider: React.FC<{ children: React.ReactNode }> = ({ c
                       closeContextMenu();
                       item.onSelect();
                     }}
-                    className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left font-medium transition-colors disabled:opacity-40 ${
+                    className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left font-medium transition-colors disabled:opacity-40 md:gap-2.5 md:px-2.5 md:py-2 ${
                       item.danger
                         ? 'text-[#D1453B] hover:bg-red-50 dark:text-[#FF7A6E] dark:hover:bg-red-950/30'
                         : 'hover:bg-[#F4F3F0] dark:hover:bg-[#333333]'
@@ -233,7 +251,7 @@ export function useLongPress(
       timerRef.current = window.setTimeout(() => {
         timerRef.current = null;
         suppressClickUntilRef.current = Date.now() + 500;
-        navigator.vibrate?.(15);
+        triggerHaptic(15);
         onTrigger(x, y);
       }, delayMs);
     },

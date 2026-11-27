@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Check,
+  CloudOff,
   Copy,
   Eye,
   Globe,
@@ -13,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../api/client';
+import { useAuthSync } from '../context/AuthSyncContext';
 import { useToast } from '../context/ToastContext';
 import type {
   Project,
@@ -35,6 +37,7 @@ export const ShareProjectModal: React.FC<ShareProjectModalProps> = ({
   onSharesChanged,
 }) => {
   const { showToast } = useToast();
+  const { isOnline } = useAuthSync();
   const [loading, setLoading] = useState(false);
   const [collaborators, setCollaborators] = useState<ProjectCollaborator[]>([]);
   const [invites, setInvites] = useState<ProjectInvite[]>([]);
@@ -255,6 +258,12 @@ export const ShareProjectModal: React.FC<ShareProjectModalProps> = ({
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto pr-0.5 text-sm">
+          {!isOnline && (
+            <div className="flex items-center gap-2 rounded-xl border border-[#EB8909]/40 bg-[#EB8909]/10 px-3 py-2.5 text-xs text-[#9C5700] dark:text-[#FFC069]">
+              <CloudOff className="h-4 w-4 shrink-0" />
+              <span>Sei offline: la gestione delle condivisioni richiede una connessione internet.</span>
+            </div>
+          )}
           {/* 1. Condivisione diretta per @username */}
           <div className="space-y-3 rounded-xl border border-[#EEEEEE] p-3.5 dark:border-[#333333]">
             <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-[#555555] uppercase dark:text-[#AAAAAA]">

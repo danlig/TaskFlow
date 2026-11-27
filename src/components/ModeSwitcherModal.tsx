@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Calendar,
   CalendarDays,
   CalendarRange,
@@ -196,29 +197,37 @@ export const ModeSwitcherModal: React.FC<ModeSwitcherModalProps> = ({
       <div
         onKeyDown={handleKeyDown}
         onClick={(e) => e.stopPropagation()}
-        className="flex h-[100dvh] w-full flex-col overflow-hidden rounded-none bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl md:h-auto md:max-h-[70vh] md:max-w-md md:rounded-2xl md:pt-0 md:pb-0 dark:bg-[#252525]"
+        className="flex h-[100dvh] w-full flex-col overflow-hidden overscroll-contain rounded-none bg-white pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl md:h-auto md:max-h-[70vh] md:max-w-md md:rounded-2xl md:pt-0 md:pb-0 dark:bg-[#252525]"
       >
-        <div className="flex items-center gap-3 border-b border-[#EEEEEE] px-4 py-3 dark:border-[#333333]">
-          <Search className="h-4 w-4 text-[#DC4C3E]" />
+        <div className="flex items-center gap-2.5 border-b border-[#EEEEEE] px-3 py-3 md:gap-3 md:px-4 dark:border-[#333333]">
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#555555] active:bg-[#F2F2F2] md:hidden dark:text-[#BBBBBB] dark:active:bg-[#333333]"
+            aria-label="Indietro"
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </button>
+          <Search className="hidden h-4 w-4 text-[#DC4C3E] md:block" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Passa a una modalità o progetto... (Ctrl+P)"
+            placeholder="Passa a una vista o progetto..."
             className="flex-1 bg-transparent text-base outline-none md:text-sm"
           />
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-[#777777] hover:bg-[#F2F2F2] dark:hover:bg-[#333333]"
+            className="hidden rounded-lg p-1.5 text-[#777777] hover:bg-[#F2F2F2] md:inline-flex dark:hover:bg-[#333333]"
             aria-label="Chiudi"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="flex-1 space-y-0.5 overflow-y-auto p-2">
+        <div className="flex-1 space-y-0.5 overflow-y-auto overscroll-contain p-2">
           {filtered.length === 0 ? (
             <p className="px-3 py-4 text-center text-xs text-[#888888]">
               Nessuna modalità trovata.
