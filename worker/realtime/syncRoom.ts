@@ -1,5 +1,4 @@
 import { DurableObject } from 'cloudflare:workers';
-import type { DurableObjectState } from '@cloudflare/workers-types';
 import type { Env, SyncEntityType, SyncPushItem } from '../types.ts';
 
 export type RoomMemberRole = 'owner' | 'editor' | 'viewer';
