@@ -59,6 +59,17 @@ export default {
     if (url.pathname.startsWith('/api/')) {
       return handleApiRequest(request, env, ctx);
     }
+    if (url.pathname === '/sw.js') {
+      const assetRes = await env.ASSETS.fetch(request);
+      const headers = new Headers(assetRes.headers);
+      headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+      headers.set('Service-Worker-Allowed', '/');
+      return new Response(assetRes.body, {
+        status: assetRes.status,
+        statusText: assetRes.statusText,
+        headers,
+      });
+    }
     return env.ASSETS.fetch(request);
   },
   async scheduled(

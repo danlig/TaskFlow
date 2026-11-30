@@ -1403,4 +1403,12 @@ describe('TaskFlow Worker API', () => {
     expect(bobAfter.lastLoginIp).toBe('198.51.100.77');
     expect(bobAfter.lastLoginAt).toBeGreaterThan(tenMinutesAgo);
   });
+
+  it('serves /sw.js with no-cache headers for instant PWA updates', async () => {
+    const { env } = createTestEnv();
+    const res = await worker.fetch(new Request('https://taskflow.test/sw.js'), env);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('Cache-Control')).toBe('no-cache, no-store, must-revalidate');
+    expect(res.headers.get('Service-Worker-Allowed')).toBe('/');
+  });
 });

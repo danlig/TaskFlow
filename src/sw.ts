@@ -37,6 +37,16 @@ interface PushSubscriptionChangeLikeEvent extends ExtendableEvent {
 self.skipWaiting();
 clientsClaim();
 
+self.addEventListener('install', () => {
+  void self.skipWaiting();
+});
+
+self.addEventListener('message', (event) => {
+  if (event.data && (event.data as { type?: string }).type === 'SKIP_WAITING') {
+    void self.skipWaiting();
+  }
+});
+
 cleanupOutdatedCaches();
 precacheAndRoute(self.__WB_MANIFEST);
 

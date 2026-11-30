@@ -79,7 +79,11 @@ const MatrixTaskCard: React.FC<{
       onTouchEnd={longPress.onTouchEnd}
       onTouchCancel={longPress.onTouchCancel}
       onMouseDown={(e) => {
-        if (e.shiftKey) e.preventDefault();
+        if (e.shiftKey) {
+          e.preventDefault();
+          return;
+        }
+        if (!isReadOnly) listeners?.onMouseDown?.(e);
       }}
       onClick={(e) => {
         if (longPress.shouldSuppressClick()) return;

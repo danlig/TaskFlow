@@ -492,7 +492,11 @@ const BoardCard: React.FC<{
       onTouchEnd={longPress.onTouchEnd}
       onTouchCancel={longPress.onTouchCancel}
       onMouseDown={(e) => {
-        if (e.shiftKey) e.preventDefault();
+        if (e.shiftKey) {
+          e.preventDefault();
+          return;
+        }
+        if (!readOnly) listeners?.onMouseDown?.(e);
       }}
       onContextMenu={(e) => {
         if (isOverlay) return;
