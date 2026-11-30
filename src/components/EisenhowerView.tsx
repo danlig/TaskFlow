@@ -54,7 +54,7 @@ const MatrixTaskCard: React.FC<{
   isOverlay?: boolean;
 }> = ({ task, project, labels, onToggleComplete, onOpenDetail, isOverlay }) => {
   const isReadOnly = project?.shareRole === 'viewer';
-  const { isSelected, toggleSelect, selectionCount } = useTaskSelection();
+  const { isSelected, toggleSelect, handleItemClick, selectionCount } = useTaskSelection();
   const selected = !isOverlay && isSelected(task.id);
 
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
@@ -73,18 +73,17 @@ const MatrixTaskCard: React.FC<{
       ref={setNodeRef}
       {...(isReadOnly ? {} : attributes)}
       {...(isReadOnly ? {} : listeners)}
+      data-task-id={isOverlay ? undefined : task.id}
       onTouchStart={longPress.onTouchStart}
       onTouchMove={longPress.onTouchMove}
       onTouchEnd={longPress.onTouchEnd}
       onTouchCancel={longPress.onTouchCancel}
+      onMouseDown={(e) => {
+        if (e.shiftKey) e.preventDefault();
+      }}
       onClick={(e) => {
         if (longPress.shouldSuppressClick()) return;
-        if (e.ctrlKey || e.metaKey || selectionCount > 0) {
-          e.preventDefault();
-          e.stopPropagation();
-          toggleSelect(task.id);
-          return;
-        }
+        if (handleItemClick(e, task.id)) return;
         onOpenDetail(task);
       }}
       className={`rounded-xl border bg-white p-3 shadow-2xs transition-all hover:shadow-md dark:bg-[#262626] ${

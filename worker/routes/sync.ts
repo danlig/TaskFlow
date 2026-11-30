@@ -1,4 +1,4 @@
-import type { D1PreparedStatement } from '@cloudflare/workers-types';
+import type { D1PreparedStatement, ExecutionContext } from '@cloudflare/workers-types';
 import {
   authenticateRequest,
   jsonResponse,
@@ -6,6 +6,7 @@ import {
   withRefreshedCookie,
 } from '../security.ts';
 import type { Env, ShareRole, SyncEntityType, SyncPushItem } from '../types.ts';
+import { broadcastSyncPush, broadcastSyncRequired } from './realtime.ts';
 
 const SYNC_BODY_MAX_BYTES = 2 * 1024 * 1024;
 const MAX_PUSH_ITEMS = 500;
@@ -735,7 +736,8 @@ async function allocateNextSeq(env: Env, userId: string): Promise<number> {
 export async function handleSyncRoute(
   request: Request,
   env: Env,
-  pathname: string
+  pathname: string,
+  ctx?: ExecutionContext
 ): Promise<Response | null> {
   if (!pathname.startsWith('/api/sync')) {
     return null;
@@ -1402,12 +1404,17 @@ export async function handleSyncRoute(
     };
 
     const statements: D1PreparedStatement[] = [];
+    const broadcastItems: SyncPushItem[] = [];
+    const affectedProjectRefs: Array<{ ownerId: string; projectId: string }> = [];
+    const originClientId = request.headers.get('X-TaskFlow-Client-Id')?.trim().slice(0, 64) || undefined;
 
     for (const rawItem of rawItems) {
       const targetOwnerId =
         typeof rawItem?.projectOwnerId === 'string' && rawItem.projectOwnerId.trim()
           ? rawItem.projectOwnerId.trim()
           : userId;
+
+      let existingProjectIdForItem: string | null = null;
 
       if (targetOwnerId !== userId) {
         if (rawItem.entityType !== 'task' && rawItem.entityType !== 'section') {
@@ -1428,6 +1435,7 @@ export async function handleSyncRoute(
         )
           .bind(targetOwnerId, itemId)
           .first<{ project_id: string }>();
+        existingProjectIdForItem = existingRow?.project_id ?? null;
 
         const isDelete = rawItem.deletedAt !== undefined && rawItem.deletedAt !== null;
         if (isDelete) {
@@ -1489,6 +1497,43 @@ export async function handleSyncRoute(
       }
       statements.push(stmt);
 
+      const isDeleteItem = rawItem.deletedAt !== undefined && rawItem.deletedAt !== null;
+      let resolvedProjectId: string | null = null;
+      if (rawItem.entityType === 'project') {
+        resolvedProjectId = rawItem.id;
+      } else if (rawItem.entityType === 'task' || rawItem.entityType === 'section') {
+        resolvedProjectId =
+          isRecord(rawItem.data) && typeof rawItem.data.projectId === 'string'
+            ? rawItem.data.projectId
+            : existingProjectIdForItem;
+        if (!resolvedProjectId && isDeleteItem && targetOwnerId === userId) {
+          const table = rawItem.entityType === 'task' ? 'user_tasks' : 'user_sections';
+          const ownRow = await env.DB.prepare(
+            `SELECT project_id FROM ${table} WHERE user_id = ? AND id = ? LIMIT 1`
+          )
+            .bind(userId, rawItem.id)
+            .first<{ project_id: string }>();
+          resolvedProjectId = ownRow?.project_id ?? null;
+        }
+      }
+      if (resolvedProjectId) {
+        affectedProjectRefs.push({ ownerId: targetOwnerId, projectId: resolvedProjectId });
+      }
+      broadcastItems.push({
+        entityType: rawItem.entityType,
+        id: rawItem.id,
+        updatedAt: Math.min(Math.floor(rawItem.updatedAt), now + 60_000),
+        deletedAt: isDeleteItem ? rawItem.deletedAt : null,
+        projectOwnerId: targetOwnerId,
+        data: isRecord(rawItem.data)
+          ? resolvedProjectId && (rawItem.entityType === 'task' || rawItem.entityType === 'section')
+            ? { ...rawItem.data, projectId: rawItem.data.projectId ?? resolvedProjectId }
+            : rawItem.data
+          : resolvedProjectId && (rawItem.entityType === 'task' || rawItem.entityType === 'section')
+            ? { projectId: resolvedProjectId }
+            : undefined,
+      });
+
       // If owner deletes a folder, clean up its shares
       if (
         targetOwnerId === userId &&
@@ -1530,6 +1575,13 @@ export async function handleSyncRoute(
     }
 
     const results = await env.DB.batch(statements);
+
+    broadcastSyncPush(env, ctx, {
+      items: broadcastItems,
+      actor: { id: auth.user.id, username: auth.user.username },
+      originClientId,
+      affectedProjectRefs,
+    });
     let applied = 0;
     let skipped = 0;
     for (const r of results) {
@@ -1620,6 +1672,14 @@ export async function handleSyncRoute(
     }
 
     await env.DB.batch(statements);
+
+    const originClientId = request.headers.get('X-TaskFlow-Client-Id')?.trim().slice(0, 64) || undefined;
+    broadcastSyncRequired(env, ctx, {
+      userIds: [userId],
+      reason: 'replace',
+      actor: { id: auth.user.id, username: auth.user.username },
+      originClientId,
+    });
 
     return withRefreshedCookie(
       jsonResponse({ cursor: seq, replaced: bodyRes.data.items.length }),

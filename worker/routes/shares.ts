@@ -1,3 +1,4 @@
+import type { ExecutionContext } from '@cloudflare/workers-types';
 import {
   authenticateRequest,
   checkRateLimit,
@@ -9,6 +10,7 @@ import {
   withRefreshedCookie,
 } from '../security.ts';
 import type { Env, ShareRole } from '../types.ts';
+import { broadcastSyncRequired } from './realtime.ts';
 
 const SHARE_BODY_MAX_BYTES = 16 * 1024;
 const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -70,8 +72,10 @@ function isValidShareRole(role: unknown): role is ShareRole {
 export async function handleSharesRoute(
   request: Request,
   env: Env,
-  pathname: string
+  pathname: string,
+  ctx?: ExecutionContext
 ): Promise<Response | null> {
+  const originClientId = request.headers.get('X-TaskFlow-Client-Id')?.trim().slice(0, 64) || undefined;
   // Public read-only project view (no auth required)
   const publicMatch = pathname.match(/^\/api\/public\/projects\/([^/]+)$/);
   if (publicMatch && request.method === 'GET') {
@@ -300,6 +304,14 @@ export async function handleSharesRoute(
       .bind(invite.project_owner_id, invite.project_id, auth.user.id, finalRole, now, now)
       .run();
 
+    broadcastSyncRequired(env, ctx, {
+      userIds: [invite.project_owner_id, auth.user.id],
+      projectRoomKeys: [`project:${invite.project_owner_id}:${invite.project_id}`],
+      reason: 'shares_changed',
+      actor: { id: auth.user.id, username: auth.user.username },
+      originClientId,
+    });
+
     return withRefreshedCookie(
       jsonResponse({
         joined: true,
@@ -338,6 +350,13 @@ export async function handleSharesRoute(
       )
         .bind(ownerId, folderId, auth.user.id)
         .run();
+
+      broadcastSyncRequired(env, ctx, {
+        userIds: [ownerId, auth.user.id],
+        reason: 'shares_changed',
+        actor: { id: auth.user.id, username: auth.user.username },
+        originClientId,
+      });
 
       return withRefreshedCookie(jsonResponse({ ok: true }), auth.refreshedCookie);
     }
@@ -426,6 +445,13 @@ export async function handleSharesRoute(
           .bind(auth.user.id, folderId, targetUser.id, bodyRes.data.role, now, now)
           .run();
 
+        broadcastSyncRequired(env, ctx, {
+          userIds: [auth.user.id, targetUser.id],
+          reason: 'shares_changed',
+          actor: { id: auth.user.id, username: auth.user.username },
+          originClientId,
+        });
+
         return withRefreshedCookie(
           jsonResponse(
             {
@@ -479,6 +505,12 @@ export async function handleSharesRoute(
             auth.refreshedCookie
           );
         }
+        broadcastSyncRequired(env, ctx, {
+          userIds: [auth.user.id, targetUserId],
+          reason: 'shares_changed',
+          actor: { id: auth.user.id, username: auth.user.username },
+          originClientId,
+        });
         return withRefreshedCookie(jsonResponse({ ok: true }), auth.refreshedCookie);
       }
 
@@ -489,6 +521,12 @@ export async function handleSharesRoute(
         )
           .bind(auth.user.id, folderId, targetUserId)
           .run();
+        broadcastSyncRequired(env, ctx, {
+          userIds: [auth.user.id, targetUserId],
+          reason: 'shares_changed',
+          actor: { id: auth.user.id, username: auth.user.username },
+          originClientId,
+        });
         return withRefreshedCookie(jsonResponse({ ok: true }), auth.refreshedCookie);
       }
     }
@@ -504,11 +542,24 @@ export async function handleSharesRoute(
         );
       }
 
+      const existingFolderMembers = await env.DB.prepare(
+        `SELECT shared_with_user_id AS user_id FROM folder_shares WHERE folder_owner_id = ? AND folder_id = ?`
+      )
+        .bind(auth.user.id, folderId)
+        .all<{ user_id: string }>();
+
       await env.DB.prepare(
         `DELETE FROM folder_shares WHERE folder_owner_id = ? AND folder_id = ?`
       )
         .bind(auth.user.id, folderId)
         .run();
+
+      broadcastSyncRequired(env, ctx, {
+        userIds: [auth.user.id, ...(existingFolderMembers.results ?? []).map((r) => r.user_id)],
+        reason: 'shares_changed',
+        actor: { id: auth.user.id, username: auth.user.username },
+        originClientId,
+      });
 
       return withRefreshedCookie(jsonResponse({ ok: true }), auth.refreshedCookie);
     }
@@ -546,6 +597,14 @@ export async function handleSharesRoute(
     )
       .bind(ownerId, projectId, auth.user.id)
       .run();
+
+    broadcastSyncRequired(env, ctx, {
+      userIds: [ownerId, auth.user.id],
+      projectRoomKeys: [`project:${ownerId}:${projectId}`],
+      reason: 'shares_changed',
+      actor: { id: auth.user.id, username: auth.user.username },
+      originClientId,
+    });
 
     return withRefreshedCookie(jsonResponse({ ok: true }), auth.refreshedCookie);
   }
@@ -667,6 +726,14 @@ export async function handleSharesRoute(
         .bind(auth.user.id, projectId, targetUser.id, bodyRes.data.role, now, now)
         .run();
 
+      broadcastSyncRequired(env, ctx, {
+        userIds: [auth.user.id, targetUser.id],
+        projectRoomKeys: [`project:${auth.user.id}:${projectId}`],
+        reason: 'shares_changed',
+        actor: { id: auth.user.id, username: auth.user.username },
+        originClientId,
+      });
+
       return withRefreshedCookie(
         jsonResponse(
           {
@@ -720,6 +787,13 @@ export async function handleSharesRoute(
           auth.refreshedCookie
         );
       }
+      broadcastSyncRequired(env, ctx, {
+        userIds: [auth.user.id, targetUserId],
+        projectRoomKeys: [`project:${auth.user.id}:${projectId}`],
+        reason: 'shares_changed',
+        actor: { id: auth.user.id, username: auth.user.username },
+        originClientId,
+      });
       return withRefreshedCookie(jsonResponse({ ok: true }), auth.refreshedCookie);
     }
 
@@ -730,6 +804,13 @@ export async function handleSharesRoute(
       )
         .bind(auth.user.id, projectId, targetUserId)
         .run();
+      broadcastSyncRequired(env, ctx, {
+        userIds: [auth.user.id, targetUserId],
+        projectRoomKeys: [`project:${auth.user.id}:${projectId}`],
+        reason: 'shares_changed',
+        actor: { id: auth.user.id, username: auth.user.username },
+        originClientId,
+      });
       return withRefreshedCookie(jsonResponse({ ok: true }), auth.refreshedCookie);
     }
   }
@@ -889,6 +970,12 @@ export async function handleSharesRoute(
       );
     }
 
+    const existingMembers = await env.DB.prepare(
+      `SELECT shared_with_user_id AS user_id FROM project_shares WHERE project_owner_id = ? AND project_id = ?`
+    )
+      .bind(auth.user.id, projectId)
+      .all<{ user_id: string }>();
+
     await env.DB.batch([
       env.DB.prepare(
         `DELETE FROM project_shares WHERE project_owner_id = ? AND project_id = ?`
@@ -900,6 +987,14 @@ export async function handleSharesRoute(
         `DELETE FROM project_public_links WHERE project_owner_id = ? AND project_id = ?`
       ).bind(auth.user.id, projectId),
     ]);
+
+    broadcastSyncRequired(env, ctx, {
+      userIds: [auth.user.id, ...(existingMembers.results ?? []).map((r) => r.user_id)],
+      projectRoomKeys: [`project:${auth.user.id}:${projectId}`],
+      reason: 'shares_changed',
+      actor: { id: auth.user.id, username: auth.user.username },
+      originClientId,
+    });
 
     return withRefreshedCookie(jsonResponse({ ok: true }), auth.refreshedCookie);
   }

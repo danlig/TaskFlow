@@ -150,6 +150,7 @@ interface PomodoroContextValue {
   start: () => void;
   pause: () => void;
   reset: () => void;
+  dismiss: () => void;
   skipPhase: () => void;
   setPhase: (phase: PomodoroPhase) => void;
   setDurations: (durations: PomodoroDurations) => void;
@@ -461,6 +462,18 @@ export const PomodoroProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     setSecondsLeft(durations[phase] * 60);
   }, [durations, phase]);
 
+  const dismiss = useCallback(() => {
+    endTimeRef.current = null;
+    advancingRef.current = false;
+    setIsRunning(false);
+    setPhaseState('focus');
+    setSecondsLeft(durations.focus * 60);
+    sessionMinutesRef.current = durations.focus;
+    setTaskIdState(null);
+    setHabitIdState(null);
+    setPanelOpen(false);
+  }, [durations.focus]);
+
   const skipPhase = useCallback(() => advancePhase(false), [advancePhase]);
 
   const startForTask = useCallback(
@@ -518,6 +531,7 @@ export const PomodoroProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         start,
         pause,
         reset,
+        dismiss,
         skipPhase,
         setPhase,
         setDurations,

@@ -75,6 +75,7 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
     start,
     pause,
     reset,
+    dismiss,
     skipPhase,
     setPhase,
     setDurations,
@@ -181,6 +182,16 @@ export const PomodoroWidget: React.FC<PomodoroWidgetProps> = ({
             aria-label={isRunning ? 'Pausa Pomodoro' : 'Avvia Pomodoro'}
           >
             {isRunning ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={dismiss}
+            className="rounded-full p-1.5 text-[#777777] hover:bg-[#F3F2EF] hover:text-[#202020] dark:text-[#AAAAAA] dark:hover:bg-[#333333] dark:hover:text-[#EDEDED]"
+            aria-label="Chiudi e ripristina Pomodoro"
+            title="Chiudi e ripristina"
+          >
+            <X className="h-3.5 w-3.5" />
           </button>
         </div>
       )}

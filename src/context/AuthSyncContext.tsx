@@ -1,12 +1,27 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { ApiError, api, setApiUnauthorizedHandler, type RegisterResponse } from '../api/client';
+import {
+  RealtimeSocketClient,
+  type RealtimeServerMessage,
+  type RoomOnlineUser,
+} from '../api/realtimeClient';
 import { db, onLocalDataMutated, resetLocalDatabaseForLogout } from '../db/database';
-import { performIncrementalSync, performInitialLoginSync } from '../db/syncEngine';
+import {
+  applyRealtimeItemsPatch,
+  collectPendingRealtimeItems,
+  performIncrementalSync,
+  performInitialLoginSync,
+} from '../db/syncEngine';
 import type { AuthUser } from '../types/todo';
 import { useToast } from './ToastContext';
 
 export type SyncStatus = 'idle' | 'syncing' | 'synced' | 'offline' | 'error';
+
+export interface ActiveProjectRoom {
+  ownerId: string;
+  projectId: string;
+}
 
 interface AuthSyncContextValue {
   user: AuthUser | null;
@@ -18,6 +33,9 @@ interface AuthSyncContextValue {
   lastSyncedAt: number | null;
   pendingCount: number;
   pendingAdminCount: number;
+  realtimeConnected: boolean;
+  activeRoomUsers: RoomOnlineUser[];
+  setActiveProjectRoom: (room: ActiveProjectRoom | null) => void;
   login: (username: string, password: string) => Promise<AuthUser>;
   register: (username: string, password: string) => Promise<RegisterResponse>;
   logout: (force?: boolean) => Promise<{ ok: boolean; needsConfirmOffline?: boolean }>;
@@ -41,12 +59,34 @@ export const AuthSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [syncError, setSyncError] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const [pendingAdminCount, setPendingAdminCount] = useState(0);
+  const [activeProjectRoom, setActiveProjectRoomState] = useState<ActiveProjectRoom | null>(null);
+  const [userWsConnected, setUserWsConnected] = useState(false);
+  const [projectWsConnected, setProjectWsConnected] = useState(false);
+  const [activeRoomUsers, setActiveRoomUsers] = useState<RoomOnlineUser[]>([]);
 
   const pendingCount = useLiveQuery(() => db.syncOutbox.count(), []) ?? 0;
 
   const userRef = useRef<AuthUser | null>(null);
   userRef.current = user;
+  const activeProjectRoomRef = useRef<ActiveProjectRoom | null>(null);
+  activeProjectRoomRef.current = activeProjectRoom;
   const debounceTimerRef = useRef<number | null>(null);
+  const realtimeTimerRef = useRef<number | null>(null);
+  const userSocketRef = useRef<RealtimeSocketClient | null>(null);
+  const projectSocketRef = useRef<RealtimeSocketClient | null>(null);
+  const lastSentRealtimeRef = useRef<Map<string, number>>(new Map());
+
+  const realtimeConnected = userWsConnected || projectWsConnected;
+
+  const setActiveProjectRoom = useCallback((room: ActiveProjectRoom | null) => {
+    setActiveProjectRoomState((prev) => {
+      if (!prev && !room) return prev;
+      if (prev && room && prev.ownerId === room.ownerId && prev.projectId === room.projectId) {
+        return prev;
+      }
+      return room;
+    });
+  }, []);
 
   const persistMetaUser = useCallback(async (u: AuthUser) => {
     const existing = await db.syncMeta.get('state');
@@ -128,6 +168,14 @@ export const AuthSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       await resetLocalDatabaseForLogout();
+      userSocketRef.current?.disconnect();
+      userSocketRef.current = null;
+      projectSocketRef.current?.disconnect();
+      projectSocketRef.current = null;
+      lastSentRealtimeRef.current.clear();
+      setUserWsConnected(false);
+      setProjectWsConnected(false);
+      setActiveRoomUsers([]);
       setUser(null);
       setPendingAdminCount(0);
       setSyncStatus('idle');
@@ -207,25 +255,215 @@ export const AuthSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
   }, [handlePassiveSessionExpired, refreshAdminCount, runSyncForUser]);
 
-  // Debounced push when local data mutates
+  const handleRealtimeMessage = useCallback(
+    (msg: RealtimeServerMessage, source: 'user' | 'project') => {
+      const current = userRef.current;
+      if (!current) return;
+
+      if (msg.type === 'CONNECTED') {
+        if (source === 'project') {
+          setActiveRoomUsers(msg.onlineUsers ?? []);
+          if (msg.snapshot && msg.snapshot.length > 0) {
+            void applyRealtimeItemsPatch(msg.snapshot, current.id).then((res) => {
+              if (res.applied > 0) {
+                setLastSyncedAt(Date.now());
+              }
+              if (res.needsFullSync) {
+                void syncNow();
+              }
+            });
+          }
+        }
+        return;
+      }
+
+      if (msg.type === 'PRESENCE') {
+        if (source === 'project') {
+          setActiveRoomUsers(msg.onlineUsers ?? []);
+        }
+        return;
+      }
+
+      if (msg.type === 'ITEMS_PATCH') {
+        if (msg.items.length === 0) return;
+        void applyRealtimeItemsPatch(msg.items, current.id, msg.actor).then((res) => {
+          if (res.applied > 0) {
+            setLastSyncedAt(Date.now());
+          }
+          if (res.needsFullSync) {
+            void syncNow();
+          }
+        });
+        return;
+      }
+
+      if (msg.type === 'SYNC_REQUIRED') {
+        void syncNow();
+        if (current.role === 'admin') {
+          void refreshAdminCount();
+        }
+      }
+    },
+    [refreshAdminCount, syncNow]
+  );
+
+  // Maintain UserRoom WebSocket for instant multi-device & cross-project push
+  useEffect(() => {
+    if (!user || !isOnline) {
+      userSocketRef.current?.disconnect();
+      userSocketRef.current = null;
+      setUserWsConnected(false);
+      return;
+    }
+
+    const client = new RealtimeSocketClient({
+      path: '/api/realtime/user/ws',
+      onMessage: (msg) => handleRealtimeMessage(msg, 'user'),
+      onStateChange: (state) => {
+        setUserWsConnected(state === 'connected');
+      },
+    });
+    userSocketRef.current = client;
+    client.connect();
+
+    return () => {
+      client.disconnect();
+      if (userSocketRef.current === client) {
+        userSocketRef.current = null;
+      }
+      setUserWsConnected(false);
+    };
+  }, [handleRealtimeMessage, isOnline, user?.id]);
+
+  // Maintain ProjectRoom WebSocket for active collaborative project (<20ms card sync & presence)
+  useEffect(() => {
+    if (!user || !isOnline || !activeProjectRoom) {
+      projectSocketRef.current?.disconnect();
+      projectSocketRef.current = null;
+      setProjectWsConnected(false);
+      setActiveRoomUsers([]);
+      return;
+    }
+
+    const path = `/api/realtime/projects/${encodeURIComponent(
+      activeProjectRoom.ownerId
+    )}/${encodeURIComponent(activeProjectRoom.projectId)}/ws`;
+
+    const client = new RealtimeSocketClient({
+      path,
+      onMessage: (msg) => handleRealtimeMessage(msg, 'project'),
+      onStateChange: (state) => {
+        setProjectWsConnected(state === 'connected');
+        if (state !== 'connected') {
+          setActiveRoomUsers([]);
+        }
+      },
+    });
+    projectSocketRef.current = client;
+    client.connect();
+
+    return () => {
+      client.disconnect();
+      if (projectSocketRef.current === client) {
+        projectSocketRef.current = null;
+      }
+      setProjectWsConnected(false);
+      setActiveRoomUsers([]);
+    };
+  }, [
+    activeProjectRoom?.ownerId,
+    activeProjectRoom?.projectId,
+    handleRealtimeMessage,
+    isOnline,
+    user?.id,
+  ]);
+
+  // Fast WS push (40ms micro-coalesce) + durable D1 flush (250ms debounce) on local Dexie mutations
   useEffect(() => {
     return onLocalDataMutated(() => {
-      if (!userRef.current) return;
+      const current = userRef.current;
+      if (!current) return;
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
         setSyncStatus('offline');
         return;
       }
+
+      if (realtimeTimerRef.current !== null) {
+        window.clearTimeout(realtimeTimerRef.current);
+      }
+      realtimeTimerRef.current = window.setTimeout(() => {
+        realtimeTimerRef.current = null;
+        const activeUser = userRef.current;
+        if (!activeUser) return;
+        const userSock = userSocketRef.current;
+        const projSock = projectSocketRef.current;
+        const userOpen = Boolean(userSock?.isConnected());
+        const projOpen = Boolean(projSock?.isConnected());
+        if (!userOpen && !projOpen) return;
+
+        void collectPendingRealtimeItems().then((pendingItems) => {
+          if (pendingItems.length === 0) return;
+
+          const freshItems = pendingItems.filter((item) => {
+            const key = `${item.entityType}:${item.id}`;
+            const prevTs = lastSentRealtimeRef.current.get(key) ?? -1;
+            return item.updatedAt > prevTs;
+          });
+          if (freshItems.length === 0) return;
+
+          const activeRoom = activeProjectRoomRef.current;
+          const projectRoomItems: typeof freshItems = [];
+          const otherItems: typeof freshItems = [];
+
+          for (const item of freshItems) {
+            const itemOwner = item.projectOwnerId ?? activeUser.id;
+            const itemProjId =
+              item.entityType === 'project'
+                ? item.id
+                : typeof item.data?.projectId === 'string'
+                  ? item.data.projectId
+                  : null;
+            const belongsToActiveProject = Boolean(
+              activeRoom &&
+                projOpen &&
+                itemOwner === activeRoom.ownerId &&
+                (item.entityType === 'task' ||
+                  item.entityType === 'section' ||
+                  item.entityType === 'project') &&
+                itemProjId === activeRoom.projectId
+            );
+
+            if (belongsToActiveProject) {
+              projectRoomItems.push(item);
+            } else {
+              otherItems.push(item);
+            }
+          }
+
+          if (projectRoomItems.length > 0 && projSock?.sendUpsertItems(projectRoomItems)) {
+            for (const item of projectRoomItems) {
+              lastSentRealtimeRef.current.set(`${item.entityType}:${item.id}`, item.updatedAt);
+            }
+          }
+          if (otherItems.length > 0 && userSock?.sendUpsertItems(otherItems)) {
+            for (const item of otherItems) {
+              lastSentRealtimeRef.current.set(`${item.entityType}:${item.id}`, item.updatedAt);
+            }
+          }
+        });
+      }, 40);
+
       if (debounceTimerRef.current !== null) {
         window.clearTimeout(debounceTimerRef.current);
       }
       debounceTimerRef.current = window.setTimeout(() => {
         debounceTimerRef.current = null;
         void syncNow();
-      }, 600);
+      }, 250);
     });
   }, [syncNow]);
 
-  // Online/offline, focus/visibility, and periodic 30s background sync
+  // Online/offline, focus/visibility, and adaptive periodic background sync (120s when WS live, 30s fallback)
   useEffect(() => {
     const handleOnline = async () => {
       setIsOnline(true);
@@ -266,6 +504,7 @@ export const AuthSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     window.addEventListener('pageshow', handleVisibility);
     document.addEventListener('visibilitychange', handleVisibility);
 
+    const pollIntervalMs = realtimeConnected ? 120_000 : 30_000;
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible' && userRef.current && navigator.onLine) {
         void syncNow();
@@ -273,7 +512,7 @@ export const AuthSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           void refreshAdminCount();
         }
       }
-    }, 30_000);
+    }, pollIntervalMs);
 
     return () => {
       window.removeEventListener('online', handleOnline);
@@ -282,7 +521,7 @@ export const AuthSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       document.removeEventListener('visibilitychange', handleVisibility);
       window.clearInterval(interval);
     };
-  }, [handlePassiveSessionExpired, refreshAdminCount, runSyncForUser, syncNow]);
+  }, [handlePassiveSessionExpired, realtimeConnected, refreshAdminCount, runSyncForUser, syncNow]);
 
   const login = useCallback(
     async (username: string, password: string): Promise<AuthUser> => {
@@ -322,6 +561,10 @@ export const AuthSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
 
   const logout = useCallback(
     async (force = false): Promise<{ ok: boolean; needsConfirmOffline?: boolean }> => {
+      if (realtimeTimerRef.current !== null) {
+        window.clearTimeout(realtimeTimerRef.current);
+        realtimeTimerRef.current = null;
+      }
       if (debounceTimerRef.current !== null) {
         window.clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
@@ -352,6 +595,14 @@ export const AuthSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       }
 
       await resetLocalDatabaseForLogout();
+      userSocketRef.current?.disconnect();
+      userSocketRef.current = null;
+      projectSocketRef.current?.disconnect();
+      projectSocketRef.current = null;
+      lastSentRealtimeRef.current.clear();
+      setUserWsConnected(false);
+      setProjectWsConnected(false);
+      setActiveRoomUsers([]);
       setUser(null);
       setPendingAdminCount(0);
       setSyncStatus('idle');
@@ -373,6 +624,14 @@ export const AuthSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     }
     await api.logoutAll();
     await resetLocalDatabaseForLogout();
+    userSocketRef.current?.disconnect();
+    userSocketRef.current = null;
+    projectSocketRef.current?.disconnect();
+    projectSocketRef.current = null;
+    lastSentRealtimeRef.current.clear();
+    setUserWsConnected(false);
+    setProjectWsConnected(false);
+    setActiveRoomUsers([]);
     setUser(null);
     setPendingAdminCount(0);
     setSyncStatus('idle');
@@ -402,6 +661,9 @@ export const AuthSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         lastSyncedAt,
         pendingCount,
         pendingAdminCount,
+        realtimeConnected,
+        activeRoomUsers,
+        setActiveProjectRoom,
         login,
         register,
         logout,

@@ -91,7 +91,7 @@ import { UpcomingView } from './components/UpcomingView';
 
 const MainShell: React.FC = () => {
   const { showToast } = useToast();
-  const { user, authLoading, isOnline, syncStatus, pendingCount, syncNow } = useAuthSync();
+  const { user, authLoading, isOnline, syncStatus, pendingCount, syncNow, setActiveProjectRoom } = useAuthSync();
   const { isOpen: contextMenuOpen, closeContextMenu } = useContextMenu();
   const { panelOpen: pomodoroOpen, setPanelOpen: setPomodoroOpen, setHabitAutoLogHandler } = usePomodoro();
   const { selectionCount: taskSelectionCount, clearSelection: clearTaskSelection } = useTaskSelection();
@@ -684,6 +684,25 @@ const MainShell: React.FC = () => {
     return INBOX_PROJECT_ID;
   }, [activeView, projects]);
   const defaultQuickAddDueDate = activeView.type === 'today' ? getTodayISO() : null;
+
+  useEffect(() => {
+    if (!user || activeView.type !== 'project') {
+      setActiveProjectRoom(null);
+      return;
+    }
+    const proj = projects.find((p) => p.id === activeView.projectId);
+    const isCollaborative = Boolean(
+      proj && ((proj.shareRole && proj.shareRole !== 'owner') || (proj.sharedCount ?? 0) > 0)
+    );
+    if (isCollaborative && proj) {
+      setActiveProjectRoom({
+        ownerId: proj.ownerId ?? user.id,
+        projectId: proj.id,
+      });
+    } else {
+      setActiveProjectRoom(null);
+    }
+  }, [activeView, projects, setActiveProjectRoom, user]);
 
   const handleLeaveSharedProject = async (proj: Project) => {
     if (!proj.ownerId) return;

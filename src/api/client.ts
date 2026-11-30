@@ -34,6 +34,15 @@ export class ApiError extends Error {
 
 let unauthorizedHandler: (() => void) | null = null;
 
+const REALTIME_CLIENT_ID =
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+export function getRealtimeClientId(): string {
+  return REALTIME_CLIENT_ID;
+}
+
 export function setApiUnauthorizedHandler(handler: (() => void) | null): void {
   unauthorizedHandler = handler;
 }
@@ -50,6 +59,7 @@ async function apiFetch<T>(
   const method = options.method ?? 'GET';
   const headers: Record<string, string> = {
     'X-TaskFlow-Request': '1',
+    'X-TaskFlow-Client-Id': REALTIME_CLIENT_ID,
   };
   if (options.body !== undefined) {
     headers['Content-Type'] = 'application/json';

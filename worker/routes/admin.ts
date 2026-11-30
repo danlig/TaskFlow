@@ -74,11 +74,21 @@ export async function handleAdminRoute(
 
   if (pathname === '/api/admin/users' && request.method === 'GET') {
     const res = await env.DB.prepare(
-      `SELECT id, username, role, status, must_change_password, created_at, updated_at, approved_at, approved_by, last_login_at, registration_ip, last_login_ip
-       FROM users
+      `SELECT
+         u.id, u.username, u.role, u.status, u.must_change_password,
+         u.created_at, u.updated_at, u.approved_at, u.approved_by,
+         NULLIF(
+           MAX(
+             COALESCE(u.last_login_at, 0),
+             COALESCE((SELECT MAX(s.last_seen_at) FROM sessions s WHERE s.user_id = u.id), 0)
+           ),
+           0
+         ) AS last_login_at,
+         u.registration_ip, u.last_login_ip
+       FROM users u
        ORDER BY
-         CASE status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END,
-         created_at DESC`
+         CASE u.status WHEN 'pending' THEN 0 WHEN 'active' THEN 1 ELSE 2 END,
+         u.created_at DESC`
     ).all<AdminUserRow>();
 
     const users = (res.results ?? []).map(toAdminUserDto);

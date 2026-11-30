@@ -173,6 +173,7 @@ interface SessionUserRow {
   must_change_password: number;
   created_at: number;
   last_login_at: number | null;
+  last_login_ip: string | null;
 }
 
 export async function authenticateRequest(
@@ -198,7 +199,8 @@ export async function authenticateRequest(
        u.status AS status,
        u.must_change_password AS must_change_password,
        u.created_at AS created_at,
-       u.last_login_at AS last_login_at
+       u.last_login_at AS last_login_at,
+       u.last_login_ip AS last_login_ip
      FROM sessions s
      INNER JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires_at > ? AND u.status = 'active'
@@ -211,17 +213,52 @@ export async function authenticateRequest(
     return null;
   }
 
+  const ip = getClientIp(request);
+  const needsRenew = row.expires_at - now < SESSION_RENEW_THRESHOLD_MS;
+  const lastSeenStale = now - row.last_seen_at > 5 * 60 * 1000;
+  const lastLoginStale = row.last_login_at === null || now - row.last_login_at > 5 * 60 * 1000;
+  const ipChanged = ip !== 'local' && ip !== row.last_login_ip;
+  const missingIp = row.last_login_ip === null && ip !== 'local';
+
   let refreshedCookie: string | undefined;
-  if (row.expires_at - now < SESSION_RENEW_THRESHOLD_MS) {
+  const updateStmts: D1PreparedStatement[] = [];
+
+  if (needsRenew) {
     const newExpiresAt = now + SESSION_TTL_MS;
-    await env.DB.prepare(`UPDATE sessions SET expires_at = ?, last_seen_at = ? WHERE id = ?`)
-      .bind(newExpiresAt, now, row.session_id)
-      .run();
+    updateStmts.push(
+      env.DB.prepare(`UPDATE sessions SET expires_at = ?, last_seen_at = ? WHERE id = ?`).bind(
+        newExpiresAt,
+        now,
+        row.session_id
+      )
+    );
     refreshedCookie = buildSessionCookie(rawToken, request, SESSION_TTL_SECONDS);
-  } else if (now - row.last_seen_at > 5 * 60 * 1000) {
-    await env.DB.prepare(`UPDATE sessions SET last_seen_at = ? WHERE id = ?`)
-      .bind(now, row.session_id)
-      .run();
+  } else if (lastSeenStale) {
+    updateStmts.push(
+      env.DB.prepare(`UPDATE sessions SET last_seen_at = ? WHERE id = ?`).bind(
+        now,
+        row.session_id
+      )
+    );
+  }
+
+  let effectiveLastLoginAt = row.last_login_at;
+  if (needsRenew || lastSeenStale || lastLoginStale || ipChanged || missingIp) {
+    const nextIp = ip !== 'local' ? ip : (row.last_login_ip ?? 'local');
+    updateStmts.push(
+      env.DB.prepare(`UPDATE users SET last_login_at = ?, last_login_ip = ? WHERE id = ?`).bind(
+        now,
+        nextIp,
+        row.user_id
+      )
+    );
+    effectiveLastLoginAt = now;
+  }
+
+  if (updateStmts.length === 1) {
+    await updateStmts[0].run();
+  } else if (updateStmts.length > 1) {
+    await env.DB.batch(updateStmts);
   }
 
   const user: AuthUserDto = {
@@ -231,7 +268,7 @@ export async function authenticateRequest(
     status: row.status,
     mustChangePassword: Boolean(row.must_change_password),
     createdAt: row.created_at,
-    lastLoginAt: row.last_login_at,
+    lastLoginAt: effectiveLastLoginAt,
   };
 
   return {
@@ -244,6 +281,10 @@ export async function authenticateRequest(
 export function getClientIp(request: Request): string {
   const cfIp = request.headers.get('CF-Connecting-IP');
   if (cfIp) return cfIp.trim();
+  const trueClientIp = request.headers.get('True-Client-IP');
+  if (trueClientIp) return trueClientIp.trim();
+  const realIp = request.headers.get('X-Real-IP');
+  if (realIp) return realIp.trim();
   const xff = request.headers.get('X-Forwarded-For');
   if (xff) {
     const first = xff.split(',')[0]?.trim();

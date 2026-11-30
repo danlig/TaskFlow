@@ -267,7 +267,7 @@ const BoardCard: React.FC<{
   const { user: currentUser } = useAuthSync();
   const { openContextMenu } = useContextMenu();
   const { startForTask } = usePomodoro();
-  const { isSelected, toggleSelect, selectedIds, selectionCount, clearSelection } = useTaskSelection();
+  const { isSelected, toggleSelect, handleItemClick, selectedIds, selectionCount, clearSelection } = useTaskSelection();
   const { showToast } = useToast();
   const selected = !isOverlay && isSelected(task.id);
   const isCollaborative = isCollaborativeProject(project);
@@ -483,6 +483,7 @@ const BoardCard: React.FC<{
   return (
     <div
       ref={setNodeRef}
+      data-task-id={isOverlay ? undefined : task.id}
       style={style}
       {...(readOnly ? {} : attributes)}
       {...(readOnly ? {} : listeners)}
@@ -490,6 +491,9 @@ const BoardCard: React.FC<{
       onTouchMove={longPress.onTouchMove}
       onTouchEnd={longPress.onTouchEnd}
       onTouchCancel={longPress.onTouchCancel}
+      onMouseDown={(e) => {
+        if (e.shiftKey) e.preventDefault();
+      }}
       onContextMenu={(e) => {
         if (isOverlay) return;
         e.preventDefault();
@@ -498,12 +502,7 @@ const BoardCard: React.FC<{
       }}
       onClick={(e) => {
         if (longPress.shouldSuppressClick()) return;
-        if (e.ctrlKey || e.metaKey || selectionCount > 0) {
-          e.preventDefault();
-          e.stopPropagation();
-          toggleSelect(task.id);
-          return;
-        }
+        if (handleItemClick(e, task.id)) return;
         onOpenDetail(task);
       }}
       className={`${readOnly ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'} rounded-xl border bg-white p-3 shadow-xs transition-shadow hover:shadow-md dark:bg-[#262626] ${
@@ -650,7 +649,7 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
   onOpenDetail,
   onDeleteTask,
 }) => {
-  const { user: currentUser } = useAuthSync();
+  const { user: currentUser, realtimeConnected, activeRoomUsers } = useAuthSync();
   const { openContextMenu } = useContextMenu();
   const { showToast } = useToast();
   const isShared = Boolean(project.shareRole && project.shareRole !== 'owner');
@@ -1375,6 +1374,19 @@ export const ProjectView: React.FC<ProjectViewProps> = ({
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#246FE0]/10 px-2.5 py-1 text-[11px] font-medium text-[#246FE0] dark:text-[#6EA8FF]">
               {isReadOnly ? <Eye className="h-3 w-3" /> : <Users className="h-3 w-3" />}
               @{project.ownerUsername} · {isReadOnly ? 'Sola lettura' : 'Editor'}
+            </span>
+          )}
+          {isCollaborative && realtimeConnected && (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#058527]/10 px-2 py-0.5 text-[11px] font-semibold text-[#058527] dark:bg-[#058527]/20 dark:text-[#4BB543]"
+              title={
+                activeRoomUsers.length > 0
+                  ? `In linea: ${activeRoomUsers.map((u) => `@${u.username}`).join(', ')}`
+                  : 'Sincronizzazione istantanea attiva'
+              }
+            >
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#058527] dark:bg-[#4BB543]" />
+              {activeRoomUsers.length > 1 ? `Live · ${activeRoomUsers.length} online` : 'Live'}
             </span>
           )}
         </div>

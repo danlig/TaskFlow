@@ -3,9 +3,12 @@ import {
   INBOX_PROJECT_ID,
   type Habit,
   type HabitCheckIn,
+  type KanbanStatus,
   type Label,
+  type Priority,
   type Project,
   type ProjectFolder,
+  type RecurrenceRule,
   type SavedFilter,
   type Section,
   type Task,
@@ -876,4 +879,429 @@ export async function performIncrementalSync(userId: string): Promise<number> {
     });
     return syncedAt;
   });
+}
+
+export async function collectPendingRealtimeItems(): Promise<SyncPushItemPayload[]> {
+  const outboxEntries = await db.syncOutbox.toArray();
+  if (outboxEntries.length === 0) return [];
+
+  const now = Date.now();
+  const items: SyncPushItemPayload[] = [];
+
+  for (const entry of outboxEntries) {
+    if (entry.action === 'delete') {
+      let extraData: Record<string, unknown> | undefined;
+      if (entry.entityType === 'task') {
+        const existingTask = await db.tasks.get(entry.entityId);
+        if (existingTask) extraData = { projectId: existingTask.projectId };
+      } else if (entry.entityType === 'section') {
+        const existingSection = await db.sections.get(entry.entityId);
+        if (existingSection) extraData = { projectId: existingSection.projectId };
+      }
+      items.push({
+        entityType: entry.entityType,
+        id: entry.entityId,
+        updatedAt: entry.updatedAt,
+        deletedAt: entry.updatedAt,
+        projectOwnerId: entry.projectOwnerId,
+        data: extraData,
+      });
+      continue;
+    }
+
+    switch (entry.entityType) {
+      case 'project': {
+        const p = await db.projects.get(entry.entityId);
+        if (p && !p.isSample) items.push(serializeProject(p, now));
+        break;
+      }
+      case 'section': {
+        const s = await db.sections.get(entry.entityId);
+        if (s && !s.isSample) items.push(serializeSection(s, now));
+        break;
+      }
+      case 'task': {
+        const t = await db.tasks.get(entry.entityId);
+        if (t && !t.isSample) items.push(serializeTask(t, now));
+        break;
+      }
+      case 'label': {
+        const l = await db.labels.get(entry.entityId);
+        if (l && !l.isSample) items.push(serializeLabel(l, now));
+        break;
+      }
+      case 'filter': {
+        const f = await db.filters.get(entry.entityId);
+        if (f && !f.isSample) items.push(serializeFilter(f, now));
+        break;
+      }
+      case 'folder': {
+        const folder = await db.folders.get(entry.entityId);
+        if (folder && !folder.isSample) items.push(serializeFolder(folder, now));
+        break;
+      }
+      case 'habit': {
+        const h = await db.habits.get(entry.entityId);
+        if (h) items.push(serializeHabit(h, now));
+        break;
+      }
+      case 'habit_checkin': {
+        const c = await db.habitCheckIns.get(entry.entityId);
+        if (c) items.push(serializeHabitCheckIn(c, now));
+        break;
+      }
+    }
+  }
+
+  return items;
+}
+
+export async function applyRealtimeItemsPatch(
+  items: SyncPushItemPayload[],
+  currentUserId: string,
+  actor?: { userId: string; username: string }
+): Promise<{ applied: number; needsFullSync: boolean }> {
+  if (items.length === 0) return { applied: 0, needsFullSync: false };
+
+  let applied = 0;
+  let needsFullSync = false;
+
+  await db.transaction(
+    'rw',
+    [
+      db.projects,
+      db.sections,
+      db.tasks,
+      db.labels,
+      db.filters,
+      db.folders,
+      db.habits,
+      db.habitCheckIns,
+      db.syncOutbox,
+    ],
+    async () => {
+      for (const item of items) {
+        const pending = await db.syncOutbox.get(`${item.entityType}:${item.id}`);
+        if (pending && pending.updatedAt > item.updatedAt) {
+          continue;
+        }
+
+        const isDeleted = item.deletedAt !== undefined && item.deletedAt !== null;
+        const isSharedOwner = Boolean(item.projectOwnerId && item.projectOwnerId !== currentUserId);
+        const projectOwnerId = isSharedOwner ? item.projectOwnerId : undefined;
+        const data = item.data ?? {};
+
+        if (isDeleted) {
+          switch (item.entityType) {
+            case 'project':
+              if (item.id !== INBOX_PROJECT_ID) {
+                const existing = await db.projects.get(item.id);
+                if (!existing || (existing.updatedAt ?? 0) <= item.updatedAt) {
+                  await db.projects.delete(item.id);
+                  applied += 1;
+                }
+              }
+              break;
+            case 'section': {
+              const existing = await db.sections.get(item.id);
+              if (!existing || (existing.updatedAt ?? 0) <= item.updatedAt) {
+                await db.sections.delete(item.id);
+                applied += 1;
+              }
+              break;
+            }
+            case 'task': {
+              const existing = await db.tasks.get(item.id);
+              if (!existing || (existing.updatedAt ?? 0) <= item.updatedAt) {
+                await db.tasks.delete(item.id);
+                applied += 1;
+              }
+              break;
+            }
+            case 'label': {
+              const existing = await db.labels.get(item.id);
+              if (!existing || (existing.updatedAt ?? 0) <= item.updatedAt) {
+                await db.labels.delete(item.id);
+                applied += 1;
+              }
+              break;
+            }
+            case 'filter': {
+              const existing = await db.filters.get(item.id);
+              if (!existing || (existing.updatedAt ?? 0) <= item.updatedAt) {
+                await db.filters.delete(item.id);
+                applied += 1;
+              }
+              break;
+            }
+            case 'folder': {
+              const existing = await db.folders.get(item.id);
+              if (!existing || (existing.updatedAt ?? 0) <= item.updatedAt) {
+                await db.folders.delete(item.id);
+                applied += 1;
+              }
+              break;
+            }
+            case 'habit': {
+              const existing = await db.habits.get(item.id);
+              if (!existing || (existing.updatedAt ?? 0) <= item.updatedAt) {
+                await db.habits.delete(item.id);
+                applied += 1;
+              }
+              break;
+            }
+            case 'habit_checkin': {
+              const existing = await db.habitCheckIns.get(item.id);
+              if (!existing || (existing.updatedAt ?? 0) <= item.updatedAt) {
+                await db.habitCheckIns.delete(item.id);
+                applied += 1;
+              }
+              break;
+            }
+          }
+          continue;
+        }
+
+        switch (item.entityType) {
+          case 'task': {
+            const existing = await db.tasks.get(item.id);
+            if (existing && (existing.updatedAt ?? 0) > item.updatedAt) break;
+            if (typeof data.title !== 'string' || typeof data.projectId !== 'string') break;
+
+            const rawViewProject = await db.projects.get(data.projectId);
+            if (isSharedOwner && !rawViewProject) {
+              needsFullSync = true;
+            }
+
+            await db.tasks.put({
+              id: item.id,
+              title: data.title,
+              description: typeof data.description === 'string' ? data.description : '',
+              projectId: data.projectId,
+              projectOwnerId,
+              sectionId: typeof data.sectionId === 'string' ? data.sectionId : null,
+              parentId: typeof data.parentId === 'string' ? data.parentId : null,
+              priority:
+                data.priority === 1 || data.priority === 2 || data.priority === 3 || data.priority === 4
+                  ? (data.priority as Priority)
+                  : 4,
+              dueDate: typeof data.dueDate === 'string' ? data.dueDate : null,
+              dueTime: typeof data.dueTime === 'string' ? data.dueTime : null,
+              recurrence: (data.recurrence as RecurrenceRule | null | undefined) ?? null,
+              labelIds: isSharedOwner
+                ? []
+                : Array.isArray(data.labelIds)
+                  ? data.labelIds.filter((x): x is string => typeof x === 'string')
+                  : [],
+              isCompleted: Boolean(data.isCompleted),
+              completedAt: typeof data.completedAt === 'number' ? data.completedAt : null,
+              order: typeof data.order === 'number' ? data.order : 0,
+              kanbanStatus:
+                data.kanbanStatus === 'todo' ||
+                data.kanbanStatus === 'in_progress' ||
+                data.kanbanStatus === 'done'
+                  ? (data.kanbanStatus as KanbanStatus)
+                  : null,
+              estimatedMinutes:
+                typeof data.estimatedMinutes === 'number' ? data.estimatedMinutes : null,
+              notifiedAt: existing?.notifiedAt ?? null,
+              createdByUserId:
+                existing?.createdByUserId ??
+                (typeof data.createdByUserId === 'string' ? data.createdByUserId : actor?.userId ?? null),
+              createdByUsername:
+                existing?.createdByUsername ??
+                (typeof data.createdByUsername === 'string'
+                  ? data.createdByUsername
+                  : actor?.username ?? null),
+              assignedToUserId:
+                typeof data.assignedToUserId === 'string' ? data.assignedToUserId : null,
+              assignedToUsername:
+                typeof data.assignedToUsername === 'string' ? data.assignedToUsername : null,
+              createdAt: typeof data.createdAt === 'number' ? data.createdAt : item.updatedAt,
+              updatedAt: item.updatedAt,
+              isSample: false,
+            });
+            applied += 1;
+            break;
+          }
+
+          case 'section': {
+            const existing = await db.sections.get(item.id);
+            if (existing && (existing.updatedAt ?? 0) > item.updatedAt) break;
+            if (typeof data.projectId !== 'string' || typeof data.name !== 'string') break;
+
+            await db.sections.put({
+              id: item.id,
+              projectId: data.projectId,
+              projectOwnerId,
+              name: data.name,
+              order: typeof data.order === 'number' ? data.order : 0,
+              collapsed: Boolean(data.collapsed),
+              createdAt: typeof data.createdAt === 'number' ? data.createdAt : item.updatedAt,
+              updatedAt: item.updatedAt,
+              isSample: false,
+            });
+            applied += 1;
+            break;
+          }
+
+          case 'project': {
+            const existing = await db.projects.get(item.id);
+            if (existing && (existing.updatedAt ?? 0) > item.updatedAt) break;
+            if (isSharedOwner && !existing) {
+              needsFullSync = true;
+              break;
+            }
+            if (typeof data.name !== 'string') break;
+
+            const viewMode =
+              data.viewMode === 'workflow' || data.viewMode === 'board' || data.viewMode === 'list'
+                ? data.viewMode
+                : 'list';
+
+            await db.projects.put({
+              id: item.id,
+              name: data.name,
+              color: typeof data.color === 'string' ? data.color : '#246FE0',
+              emoji: typeof data.emoji === 'string' ? data.emoji : null,
+              folderId: typeof data.folderId === 'string' ? data.folderId : null,
+              isFavorite: Boolean(data.isFavorite),
+              isInbox: item.id === INBOX_PROJECT_ID ? true : Boolean(data.isInbox),
+              viewMode: isSharedOwner && existing ? existing.viewMode : viewMode,
+              order: typeof data.order === 'number' ? data.order : 0,
+              createdAt: typeof data.createdAt === 'number' ? data.createdAt : item.updatedAt,
+              updatedAt: item.updatedAt,
+              isSample: false,
+              ownerId: isSharedOwner ? item.projectOwnerId : existing?.ownerId,
+              ownerUsername: existing?.ownerUsername,
+              shareRole: isSharedOwner ? (existing?.shareRole ?? 'viewer') : 'owner',
+              sharedCount: isSharedOwner ? existing?.sharedCount : (existing?.sharedCount ?? 0),
+              members: existing?.members,
+            });
+            applied += 1;
+            break;
+          }
+
+          case 'folder': {
+            const existing = await db.folders.get(item.id);
+            if (existing && (existing.updatedAt ?? 0) > item.updatedAt) break;
+            if (isSharedOwner && !existing) {
+              needsFullSync = true;
+              break;
+            }
+            if (typeof data.name !== 'string') break;
+
+            await db.folders.put({
+              id: item.id,
+              name: data.name,
+              color: typeof data.color === 'string' ? data.color : '#246FE0',
+              emoji: typeof data.emoji === 'string' ? data.emoji : null,
+              collapsed: isSharedOwner && existing ? existing.collapsed : Boolean(data.collapsed),
+              order: typeof data.order === 'number' ? data.order : 0,
+              createdAt: typeof data.createdAt === 'number' ? data.createdAt : item.updatedAt,
+              updatedAt: item.updatedAt,
+              isSample: false,
+              ownerId: isSharedOwner ? item.projectOwnerId : existing?.ownerId,
+              ownerUsername: existing?.ownerUsername,
+              shareRole: isSharedOwner ? (existing?.shareRole ?? 'viewer') : 'owner',
+              sharedCount: isSharedOwner ? existing?.sharedCount : (existing?.sharedCount ?? 0),
+            });
+            applied += 1;
+            break;
+          }
+
+          case 'label': {
+            const existing = await db.labels.get(item.id);
+            if (existing && (existing.updatedAt ?? 0) > item.updatedAt) break;
+            if (typeof data.name !== 'string') break;
+            await db.labels.put({
+              id: item.id,
+              name: data.name,
+              color: typeof data.color === 'string' ? data.color : '#246FE0',
+              isFavorite: Boolean(data.isFavorite),
+              order: typeof data.order === 'number' ? data.order : 0,
+              updatedAt: item.updatedAt,
+              isSample: false,
+            });
+            applied += 1;
+            break;
+          }
+
+          case 'filter': {
+            const existing = await db.filters.get(item.id);
+            if (existing && (existing.updatedAt ?? 0) > item.updatedAt) break;
+            if (typeof data.name !== 'string' || typeof data.query !== 'string') break;
+            await db.filters.put({
+              id: item.id,
+              name: data.name,
+              query: data.query,
+              color: typeof data.color === 'string' ? data.color : '#246FE0',
+              isFavorite: Boolean(data.isFavorite),
+              order: typeof data.order === 'number' ? data.order : 0,
+              updatedAt: item.updatedAt,
+              isSample: false,
+            });
+            applied += 1;
+            break;
+          }
+
+          case 'habit': {
+            const existing = await db.habits.get(item.id);
+            if (existing && (existing.updatedAt ?? 0) > item.updatedAt) break;
+            if (typeof data.name !== 'string' || !data.frequency) break;
+            await db.habits.put({
+              id: item.id,
+              name: data.name,
+              description: typeof data.description === 'string' ? data.description : '',
+              icon: typeof data.icon === 'string' ? data.icon : '✨',
+              color: typeof data.color === 'string' ? data.color : '#DC4C3E',
+              frequency: data.frequency as Habit['frequency'],
+              goalType: data.goalType === 'quantitative' ? 'quantitative' : 'binary',
+              targetValue: typeof data.targetValue === 'number' ? data.targetValue : 1,
+              stepValue: typeof data.stepValue === 'number' ? data.stepValue : 1,
+              unit: typeof data.unit === 'string' ? data.unit : '',
+              autoLog: Boolean(data.autoLog),
+              reminders: Array.isArray(data.reminders)
+                ? data.reminders.filter((x): x is string => typeof x === 'string')
+                : [],
+              timeOfDay:
+                data.timeOfDay === 'morning' ||
+                data.timeOfDay === 'afternoon' ||
+                data.timeOfDay === 'evening'
+                  ? data.timeOfDay
+                  : 'anytime',
+              pomodoroMinutes:
+                typeof data.pomodoroMinutes === 'number' ? data.pomodoroMinutes : null,
+              archived: Boolean(data.archived),
+              order: typeof data.order === 'number' ? data.order : 0,
+              createdAt: typeof data.createdAt === 'number' ? data.createdAt : item.updatedAt,
+              updatedAt: item.updatedAt,
+            });
+            applied += 1;
+            break;
+          }
+
+          case 'habit_checkin': {
+            const existing = await db.habitCheckIns.get(item.id);
+            if (existing && (existing.updatedAt ?? 0) > item.updatedAt) break;
+            if (typeof data.habitId !== 'string' || typeof data.date !== 'string') break;
+            await db.habitCheckIns.put({
+              id: item.id,
+              habitId: data.habitId,
+              date: data.date,
+              value: typeof data.value === 'number' ? data.value : 0,
+              completed: Boolean(data.completed),
+              note: typeof data.note === 'string' ? data.note : '',
+              focusMinutes: typeof data.focusMinutes === 'number' ? data.focusMinutes : 0,
+              updatedAt: item.updatedAt,
+            });
+            applied += 1;
+            break;
+          }
+        }
+      }
+    }
+  );
+
+  return { applied, needsFullSync };
 }

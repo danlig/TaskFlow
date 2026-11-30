@@ -62,7 +62,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
   const { user: currentUser } = useAuthSync();
   const { openContextMenu } = useContextMenu();
   const { startForTask } = usePomodoro();
-  const { isSelected, toggleSelect, selectedIds, selectionCount, clearSelection } = useTaskSelection();
+  const { isSelected, toggleSelect, handleItemClick, selectedIds, selectionCount, clearSelection } = useTaskSelection();
   const { showToast } = useToast();
   const selected = isSelected(task.id);
 
@@ -417,18 +417,17 @@ export const TaskItem: React.FC<TaskItemProps> = ({
       )}
 
       <div
+        data-task-id={task.id}
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={finishSwipe}
         onTouchCancel={finishSwipe}
+        onMouseDown={(e) => {
+          if (e.shiftKey) e.preventDefault();
+        }}
         onClick={(e) => {
           if (Date.now() < suppressClickUntilRef.current || longPress.shouldSuppressClick()) return;
-          if (e.ctrlKey || e.metaKey || selectionCount > 0) {
-            e.preventDefault();
-            e.stopPropagation();
-            toggleSelect(task.id);
-            return;
-          }
+          if (handleItemClick(e, task.id)) return;
           onOpenDetail(task);
         }}
         style={

@@ -1342,4 +1342,65 @@ describe('TaskFlow Worker API', () => {
     expect(t2.createdByUsername).toBe('bob');
     expect(t2.assignedToUsername).toBe('alice');
   });
+
+  it('updates lastLoginAt and lastLoginIp during subsequent authenticated session requests', async () => {
+    const { env, sqlite } = createTestEnv();
+
+    const regAdmin = await apiReq(env, '/api/auth/register', {
+      method: 'POST',
+      ip: '203.0.113.10',
+      body: { username: 'alice', password: 'AlicePassword123!' },
+    });
+    const cookieA = extractCookieValue(regAdmin.headers.get('Set-Cookie'));
+
+    await apiReq(env, '/api/auth/register', {
+      method: 'POST',
+      ip: '198.51.100.42',
+      body: { username: 'bob', password: 'BobPassword123!' },
+    });
+
+    const usersBefore = ((await (await apiReq(env, '/api/admin/users', { cookie: cookieA })).json()) as {
+      users: Array<{ id: string; username: string }>;
+    }).users;
+    const bobId = usersBefore.find((u) => u.username === 'bob')!.id;
+
+    await apiReq(env, `/api/admin/users/${bobId}/approve`, { method: 'POST', cookie: cookieA });
+    const loginBob = await apiReq(env, '/api/auth/login', {
+      method: 'POST',
+      ip: '198.51.100.50',
+      body: { username: 'bob', password: 'BobPassword123!' },
+    });
+    const cookieB = extractCookieValue(loginBob.headers.get('Set-Cookie'));
+
+    // Backdate Bob's last_login_at and session last_seen_at by 10 minutes
+    const tenMinutesAgo = Date.now() - 10 * 60 * 1000;
+    sqlite.prepare(`UPDATE users SET last_login_at = ? WHERE id = ?`).run(tenMinutesAgo, bobId);
+    sqlite.prepare(`UPDATE sessions SET last_seen_at = ? WHERE user_id = ?`).run(tenMinutesAgo, bobId);
+
+    // Bob opens the app with an existing session from a new IP (without re-logging in)
+    const statusRes = await apiReq(env, '/api/auth/status', {
+      cookie: cookieB,
+      ip: '198.51.100.77',
+    });
+    expect(statusRes.status).toBe(200);
+    const statusBody = (await statusRes.json()) as {
+      authenticated: boolean;
+      user: { lastLoginAt: number | null };
+    };
+    expect(statusBody.authenticated).toBe(true);
+    expect(statusBody.user.lastLoginAt).toBeGreaterThan(tenMinutesAgo);
+
+    const usersAfter = ((await (await apiReq(env, '/api/admin/users', { cookie: cookieA })).json()) as {
+      users: Array<{
+        username: string;
+        lastLoginAt: number | null;
+        registrationIp: string | null;
+        lastLoginIp: string | null;
+      }>;
+    }).users;
+    const bobAfter = usersAfter.find((u) => u.username === 'bob')!;
+    expect(bobAfter.registrationIp).toBe('198.51.100.42');
+    expect(bobAfter.lastLoginIp).toBe('198.51.100.77');
+    expect(bobAfter.lastLoginAt).toBeGreaterThan(tenMinutesAgo);
+  });
 });
