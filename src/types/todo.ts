@@ -201,6 +201,29 @@ export interface AdminUser extends AuthUser {
   lastLoginIp: string | null;
 }
 
+export type PomodoroPhase = 'focus' | 'shortBreak' | 'longBreak';
+
+export interface PomodoroDurations {
+  focus: number;
+  shortBreak: number;
+  longBreak: number;
+}
+
+export interface PomodoroState {
+  id: 'default';
+  phase: PomodoroPhase;
+  secondsLeft: number;
+  endTimeMs: number | null;
+  isRunning: boolean;
+  taskId: string | null;
+  habitId: string | null;
+  completedPomodoros: number;
+  sessionMinutes: number;
+  durations: PomodoroDurations;
+  controllerClientId?: string | null;
+  updatedAt: number;
+}
+
 export type SyncEntityType =
   | 'project'
   | 'section'
@@ -209,7 +232,8 @@ export type SyncEntityType =
   | 'filter'
   | 'folder'
   | 'habit'
-  | 'habit_checkin';
+  | 'habit_checkin'
+  | 'pomodoro';
 
 export interface SyncOutboxEntry {
   key: string; // `${entityType}:${entityId}`

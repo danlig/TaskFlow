@@ -692,4 +692,128 @@ describe('Durable Object SyncRoom & Realtime Sync', () => {
     expect(bProjMsg.items[0].id).toBe('task-live-1');
     expect(doMock.rooms.has(`project:${aliceId}:proj-team`)).toBe(true);
   });
+
+  it('syncs Pomodoro timer state across logged-in devices via D1 pull/push and UserRoom WebSocket', async () => {
+    const { env } = createTestEnv();
+
+    const reg = await apiReq(env, '/api/auth/register', {
+      method: 'POST',
+      body: { username: 'alice', password: 'AlicePassword123!' },
+    });
+    const cookie = extractCookieValue(reg.headers.get('Set-Cookie'));
+
+    const wsPhoneRes = await apiReq(env, '/api/realtime/user/ws?clientId=phone-1', {
+      cookie,
+      upgradeWs: true,
+    });
+    expect(wsPhoneRes.status).toBe(101);
+    const sockPhone = (wsPhoneRes as unknown as { webSocket: MockWebSocket }).webSocket;
+    const phoneMsgsBefore = sockPhone.sent.length;
+
+    const now = Date.now();
+    const endTimeMs = now + 25 * 60 * 1000;
+    const pushRes = await apiReq(env, '/api/sync/push', {
+      method: 'POST',
+      cookie,
+      clientId: 'desktop-1',
+      body: {
+        items: [
+          {
+            entityType: 'pomodoro',
+            id: 'default',
+            updatedAt: now,
+            data: {
+              phase: 'focus',
+              secondsLeft: 1500,
+              endTimeMs,
+              isRunning: true,
+              taskId: 'task-focus-1',
+              habitId: null,
+              completedPomodoros: 2,
+              sessionMinutes: 25,
+              durations: { focus: 25, shortBreak: 5, longBreak: 15 },
+              controllerClientId: 'desktop-1',
+            },
+          },
+        ],
+      },
+    });
+    expect(pushRes.status).toBe(200);
+
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Phone receives instant ITEMS_PATCH via UserRoom WebSocket
+    expect(sockPhone.sent.length).toBe(phoneMsgsBefore + 1);
+    const patchMsg = JSON.parse(sockPhone.sent[sockPhone.sent.length - 1]) as {
+      type: string;
+      items: Array<{
+        entityType: string;
+        id: string;
+        data: { isRunning: boolean; endTimeMs: number; taskId: string | null; completedPomodoros: number };
+      }>;
+    };
+    expect(patchMsg.type).toBe('ITEMS_PATCH');
+    expect(patchMsg.items[0].entityType).toBe('pomodoro');
+    expect(patchMsg.items[0].data.isRunning).toBe(true);
+    expect(patchMsg.items[0].data.endTimeMs).toBe(endTimeMs);
+    expect(patchMsg.items[0].data.taskId).toBe('task-focus-1');
+    expect(patchMsg.items[0].data.completedPomodoros).toBe(2);
+
+    // A newly logged-in tablet pulling full state from D1 gets the exact active Pomodoro
+    const pullRes = await apiReq(env, '/api/sync?since=0', { cookie });
+    expect(pullRes.status).toBe(200);
+    const pullData = (await pullRes.json()) as {
+      pomodoro: {
+        id: string;
+        phase: string;
+        secondsLeft: number;
+        endTimeMs: number | null;
+        isRunning: boolean;
+        taskId: string | null;
+        completedPomodoros: number;
+        durations: { focus: number; shortBreak: number; longBreak: number };
+      } | null;
+    };
+    expect(pullData.pomodoro).toMatchObject({
+      id: 'default',
+      phase: 'focus',
+      secondsLeft: 1500,
+      endTimeMs,
+      isRunning: true,
+      taskId: 'task-focus-1',
+      completedPomodoros: 2,
+      durations: { focus: 25, shortBreak: 5, longBreak: 15 },
+    });
+
+    // Older stale timestamp does not overwrite newer Pomodoro state
+    const staleRes = await apiReq(env, '/api/sync/push', {
+      method: 'POST',
+      cookie,
+      clientId: 'tablet-old',
+      body: {
+        items: [
+          {
+            entityType: 'pomodoro',
+            id: 'default',
+            updatedAt: now - 5000,
+            data: {
+              phase: 'shortBreak',
+              secondsLeft: 300,
+              endTimeMs: null,
+              isRunning: false,
+              taskId: null,
+              habitId: null,
+              completedPomodoros: 0,
+              sessionMinutes: 25,
+              durations: { focus: 25, shortBreak: 5, longBreak: 15 },
+            },
+          },
+        ],
+      },
+    });
+    expect(staleRes.status).toBe(200);
+    const staleJson = (await staleRes.json()) as { applied: number; skipped: number };
+    expect(staleJson.applied).toBe(0);
+    expect(staleJson.skipped).toBe(1);
+  });
 });

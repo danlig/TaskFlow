@@ -4,6 +4,7 @@ import type {
   Habit,
   HabitCheckIn,
   Label,
+  PomodoroState,
   Project,
   ProjectCollaborator,
   ProjectFolder,
@@ -162,6 +163,7 @@ export interface SyncPullResponse {
   folders?: RemoteFolder[];
   habits?: RemoteHabit[];
   habitCheckIns?: RemoteHabitCheckIn[];
+  pomodoro?: PomodoroState | null;
   sharedCounts?: Record<string, number>;
   sharedFolderCounts?: Record<string, number>;
   projectMembers?: Record<string, ProjectMember[]>;

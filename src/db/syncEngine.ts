@@ -5,6 +5,8 @@ import {
   type HabitCheckIn,
   type KanbanStatus,
   type Label,
+  type PomodoroPhase,
+  type PomodoroState,
   type Priority,
   type Project,
   type ProjectFolder,
@@ -181,18 +183,41 @@ function serializeHabitCheckIn(c: HabitCheckIn, fallbackNow: number): SyncPushIt
   };
 }
 
+function serializePomodoro(p: PomodoroState, fallbackNow: number): SyncPushItemPayload {
+  const updatedAt = p.updatedAt ?? fallbackNow;
+  return {
+    entityType: 'pomodoro',
+    id: p.id,
+    updatedAt,
+    data: {
+      phase: p.phase,
+      secondsLeft: p.secondsLeft,
+      endTimeMs: p.endTimeMs,
+      isRunning: p.isRunning,
+      taskId: p.taskId,
+      habitId: p.habitId,
+      completedPomodoros: p.completedPomodoros,
+      sessionMinutes: p.sessionMinutes,
+      durations: p.durations,
+      controllerClientId: p.controllerClientId ?? null,
+    },
+  };
+}
+
 async function collectAllRealLocalItems(includeDefaultInbox: boolean): Promise<SyncPushItemPayload[]> {
   const now = Date.now();
-  const [projects, sections, tasks, labels, filters, folders, habits, habitCheckIns] = await Promise.all([
-    db.projects.toArray(),
-    db.sections.toArray(),
-    db.tasks.toArray(),
-    db.labels.toArray(),
-    db.filters.toArray(),
-    db.folders.toArray(),
-    db.habits.toArray(),
-    db.habitCheckIns.toArray(),
-  ]);
+  const [projects, sections, tasks, labels, filters, folders, habits, habitCheckIns, pomodoro] =
+    await Promise.all([
+      db.projects.toArray(),
+      db.sections.toArray(),
+      db.tasks.toArray(),
+      db.labels.toArray(),
+      db.filters.toArray(),
+      db.folders.toArray(),
+      db.habits.toArray(),
+      db.habitCheckIns.toArray(),
+      db.pomodoro.get('default'),
+    ]);
 
   const items: SyncPushItemPayload[] = [];
   for (const p of projects) {
@@ -226,6 +251,9 @@ async function collectAllRealLocalItems(includeDefaultInbox: boolean): Promise<S
   for (const c of habitCheckIns) {
     items.push(serializeHabitCheckIn(c, now));
   }
+  if (pomodoro && pomodoro.updatedAt > 0) {
+    items.push(serializePomodoro(pomodoro, now));
+  }
   return items;
 }
 
@@ -245,7 +273,7 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
 
   await db.transaction(
     'rw',
-    [db.projects, db.sections, db.tasks, db.labels, db.filters, db.folders, db.habits, db.habitCheckIns],
+    [db.projects, db.sections, db.tasks, db.labels, db.filters, db.folders, db.habits, db.habitCheckIns, db.pomodoro],
     async () => {
       if (pull.full) {
         const [localProjs, localSecs, localTasks, localLabels, localFilters, localFolders, localHabits, localCheckIns] =
@@ -534,6 +562,19 @@ async function applyPullToLocalDb(pull: SyncPullResponse): Promise<void> {
             updatedAt: c.updatedAt,
           });
         }
+      }
+
+      if (pull.pomodoro) {
+        const pendingPomodoro = pendingByKey.get('pomodoro:default');
+        const existingPomodoro = await db.pomodoro.get('default');
+        if (
+          (!pendingPomodoro || pendingPomodoro.updatedAt <= pull.pomodoro.updatedAt) &&
+          (!existingPomodoro || existingPomodoro.updatedAt <= pull.pomodoro.updatedAt)
+        ) {
+          await db.pomodoro.put(pull.pomodoro);
+        }
+      } else if (pull.full && !pendingByKey.has('pomodoro:default')) {
+        await db.pomodoro.delete('default');
       }
 
       // Sync shared projects & folders snapshot from other owners
@@ -825,6 +866,11 @@ export async function performIncrementalSync(userId: string): Promise<number> {
             if (c) itemPayload = serializeHabitCheckIn(c, now);
             break;
           }
+          case 'pomodoro': {
+            const p = await db.pomodoro.get(entry.entityId);
+            if (p) itemPayload = serializePomodoro(p, now);
+            break;
+          }
         }
 
         if (itemPayload) {
@@ -950,6 +996,11 @@ export async function collectPendingRealtimeItems(): Promise<SyncPushItemPayload
         if (c) items.push(serializeHabitCheckIn(c, now));
         break;
       }
+      case 'pomodoro': {
+        const p = await db.pomodoro.get(entry.entityId);
+        if (p) items.push(serializePomodoro(p, now));
+        break;
+      }
     }
   }
 
@@ -977,6 +1028,7 @@ export async function applyRealtimeItemsPatch(
       db.folders,
       db.habits,
       db.habitCheckIns,
+      db.pomodoro,
       db.syncOutbox,
     ],
     async () => {
@@ -1293,6 +1345,58 @@ export async function applyRealtimeItemsPatch(
               completed: Boolean(data.completed),
               note: typeof data.note === 'string' ? data.note : '',
               focusMinutes: typeof data.focusMinutes === 'number' ? data.focusMinutes : 0,
+              updatedAt: item.updatedAt,
+            });
+            applied += 1;
+            break;
+          }
+
+          case 'pomodoro': {
+            if (item.id !== 'default') break;
+            const existing = await db.pomodoro.get('default');
+            if (existing && existing.updatedAt > item.updatedAt) break;
+            const validPhase: PomodoroPhase | null =
+              data.phase === 'focus' || data.phase === 'shortBreak' || data.phase === 'longBreak'
+                ? data.phase
+                : null;
+            if (!validPhase || typeof data.secondsLeft !== 'number') break;
+            const rawDur = (data.durations ?? {}) as Partial<PomodoroState['durations']>;
+            const durations = {
+              focus:
+                typeof rawDur.focus === 'number' && Number.isFinite(rawDur.focus)
+                  ? Math.min(180, Math.max(1, Math.round(rawDur.focus)))
+                  : 25,
+              shortBreak:
+                typeof rawDur.shortBreak === 'number' && Number.isFinite(rawDur.shortBreak)
+                  ? Math.min(180, Math.max(1, Math.round(rawDur.shortBreak)))
+                  : 5,
+              longBreak:
+                typeof rawDur.longBreak === 'number' && Number.isFinite(rawDur.longBreak)
+                  ? Math.min(180, Math.max(1, Math.round(rawDur.longBreak)))
+                  : 15,
+            };
+            await db.pomodoro.put({
+              id: 'default',
+              phase: validPhase,
+              secondsLeft: Math.max(0, Math.floor(data.secondsLeft)),
+              endTimeMs:
+                typeof data.endTimeMs === 'number' && Number.isFinite(data.endTimeMs)
+                  ? Math.floor(data.endTimeMs)
+                  : null,
+              isRunning: Boolean(data.isRunning),
+              taskId: typeof data.taskId === 'string' ? data.taskId : null,
+              habitId: typeof data.habitId === 'string' ? data.habitId : null,
+              completedPomodoros:
+                typeof data.completedPomodoros === 'number' && data.completedPomodoros >= 0
+                  ? Math.floor(data.completedPomodoros)
+                  : 0,
+              sessionMinutes:
+                typeof data.sessionMinutes === 'number' && data.sessionMinutes >= 1
+                  ? Math.floor(data.sessionMinutes)
+                  : durations.focus,
+              durations,
+              controllerClientId:
+                typeof data.controllerClientId === 'string' ? data.controllerClientId : null,
               updatedAt: item.updatedAt,
             });
             applied += 1;

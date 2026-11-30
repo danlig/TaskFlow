@@ -23,6 +23,7 @@ const VALID_ENTITY_TYPES = new Set<SyncEntityType>([
   'folder',
   'habit',
   'habit_checkin',
+  'pomodoro',
 ]);
 
 interface DbProjectRow {
@@ -145,6 +146,20 @@ interface DbFilterRow {
   deleted_at: number | null;
 }
 
+interface DbPomodoroRow {
+  phase: 'focus' | 'shortBreak' | 'longBreak';
+  seconds_left: number;
+  end_time_ms: number | null;
+  is_running: number;
+  task_id: string | null;
+  habit_id: string | null;
+  completed_pomodoros: number;
+  session_minutes: number;
+  durations_json: string;
+  controller_client_id: string | null;
+  updated_at: number;
+}
+
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
@@ -241,7 +256,10 @@ function buildUpsertStatement(
   const lwwClause = useLww ? 'WHERE excluded.updated_at >= ' : '';
 
   if (isDeleted) {
-    const tableMap: Record<SyncEntityType, string> = {
+    if (entityType === 'pomodoro') {
+      return null;
+    }
+    const tableMap: Record<Exclude<SyncEntityType, 'pomodoro'>, string> = {
       project: 'user_projects',
       section: 'user_sections',
       task: 'user_tasks',
@@ -251,7 +269,7 @@ function buildUpsertStatement(
       habit: 'user_habits',
       habit_checkin: 'user_habit_checkins',
     };
-    const table = tableMap[entityType as SyncEntityType];
+    const table = tableMap[entityType as Exclude<SyncEntityType, 'pomodoro'>];
     return env.DB.prepare(
       `UPDATE ${table}
        SET deleted_at = ?, updated_at = ?, sync_seq = ?
@@ -716,6 +734,115 @@ function buildUpsertStatement(
         seq
       );
     }
+
+    case 'pomodoro': {
+      if (id !== 'default') return null;
+      const phase =
+        data.phase === 'focus' || data.phase === 'shortBreak' || data.phase === 'longBreak'
+          ? data.phase
+          : null;
+      const secondsLeft =
+        typeof data.secondsLeft === 'number' &&
+        Number.isFinite(data.secondsLeft) &&
+        data.secondsLeft >= 0 &&
+        data.secondsLeft <= 180 * 60
+          ? Math.floor(data.secondsLeft)
+          : null;
+      const endTimeMs =
+        data.endTimeMs === null || data.endTimeMs === undefined
+          ? null
+          : typeof data.endTimeMs === 'number' &&
+              Number.isFinite(data.endTimeMs) &&
+              data.endTimeMs >= 0 &&
+              data.endTimeMs <= now + 24 * 60 * 60 * 1000
+            ? Math.floor(data.endTimeMs)
+            : undefined;
+      const taskIdRes = validateNullableId(data.taskId);
+      const habitIdRes = validateNullableId(data.habitId);
+      const completedPomodoros =
+        typeof data.completedPomodoros === 'number' &&
+        Number.isFinite(data.completedPomodoros) &&
+        data.completedPomodoros >= 0 &&
+        data.completedPomodoros <= 1_000_000
+          ? Math.floor(data.completedPomodoros)
+          : null;
+      const sessionMinutes =
+        typeof data.sessionMinutes === 'number' &&
+        Number.isFinite(data.sessionMinutes) &&
+        data.sessionMinutes >= 1 &&
+        data.sessionMinutes <= 180
+          ? Math.floor(data.sessionMinutes)
+          : null;
+      if (
+        !phase ||
+        secondsLeft === null ||
+        endTimeMs === undefined ||
+        !taskIdRes.ok ||
+        !habitIdRes.ok ||
+        completedPomodoros === null ||
+        sessionMinutes === null ||
+        !isRecord(data.durations)
+      ) {
+        return null;
+      }
+
+      const rawFocus = Number(data.durations.focus);
+      const rawShort = Number(data.durations.shortBreak);
+      const rawLong = Number(data.durations.longBreak);
+      if (
+        !Number.isFinite(rawFocus) ||
+        !Number.isFinite(rawShort) ||
+        !Number.isFinite(rawLong)
+      ) {
+        return null;
+      }
+      const durations = {
+        focus: Math.min(180, Math.max(1, Math.round(rawFocus))),
+        shortBreak: Math.min(180, Math.max(1, Math.round(rawShort))),
+        longBreak: Math.min(180, Math.max(1, Math.round(rawLong))),
+      };
+      const isRunning = data.isRunning ? 1 : 0;
+      const controllerClientId =
+        typeof data.controllerClientId === 'string' && data.controllerClientId.trim()
+          ? data.controllerClientId.trim().slice(0, 64)
+          : null;
+
+      return env.DB.prepare(
+        `INSERT INTO user_pomodoro (
+           user_id, phase, seconds_left, end_time_ms, is_running, task_id, habit_id,
+           completed_pomodoros, session_minutes, durations_json, controller_client_id,
+           updated_at, sync_seq
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           phase = excluded.phase,
+           seconds_left = excluded.seconds_left,
+           end_time_ms = excluded.end_time_ms,
+           is_running = excluded.is_running,
+           task_id = excluded.task_id,
+           habit_id = excluded.habit_id,
+           completed_pomodoros = excluded.completed_pomodoros,
+           session_minutes = excluded.session_minutes,
+           durations_json = excluded.durations_json,
+           controller_client_id = excluded.controller_client_id,
+           updated_at = excluded.updated_at,
+           sync_seq = excluded.sync_seq
+         ${useLww ? `${lwwClause}user_pomodoro.updated_at` : ''}`
+      ).bind(
+        userId,
+        phase,
+        secondsLeft,
+        endTimeMs,
+        isRunning,
+        taskIdRes.value,
+        habitIdRes.value,
+        completedPomodoros,
+        sessionMinutes,
+        JSON.stringify(durations),
+        controllerClientId,
+        updatedAt,
+        seq
+      );
+    }
   }
 }
 
@@ -779,6 +906,7 @@ export async function handleSyncRoute(
       folderRes,
       habitRes,
       checkInRes,
+      pomodoroRes,
       sharedCountsRes,
       sharedFolderCountsRes,
       sharedFoldersRes,
@@ -826,6 +954,11 @@ export async function handleSyncRoute(
       env.DB.prepare(
         `SELECT id, habit_id, date, value, completed, note, focus_minutes, updated_at, deleted_at
          FROM user_habit_checkins WHERE user_id = ? AND ${filterClause}`
+      ).bind(...bindParams),
+      env.DB.prepare(
+        `SELECT phase, seconds_left, end_time_ms, is_running, task_id, habit_id,
+                completed_pomodoros, session_minutes, durations_json, controller_client_id, updated_at
+         FROM user_pomodoro WHERE user_id = ? ${isFull ? '' : 'AND sync_seq > ?'} LIMIT 1`
       ).bind(...bindParams),
       env.DB.prepare(
         `SELECT ps.project_id, COUNT(*) AS cnt
@@ -1310,6 +1443,36 @@ export async function handleSyncRoute(
       deletedAt: r.deleted_at,
     }));
 
+    const rawPomodoro = ((pomodoroRes.results ?? []) as unknown as DbPomodoroRow[])[0] ?? null;
+    let pomodoro = null;
+    if (rawPomodoro) {
+      let durations = { focus: 25, shortBreak: 5, longBreak: 15 };
+      try {
+        const parsed = JSON.parse(rawPomodoro.durations_json) as Partial<typeof durations>;
+        durations = {
+          focus: typeof parsed.focus === 'number' ? parsed.focus : 25,
+          shortBreak: typeof parsed.shortBreak === 'number' ? parsed.shortBreak : 5,
+          longBreak: typeof parsed.longBreak === 'number' ? parsed.longBreak : 15,
+        };
+      } catch {
+        // fallback defaults
+      }
+      pomodoro = {
+        id: 'default' as const,
+        phase: rawPomodoro.phase,
+        secondsLeft: rawPomodoro.seconds_left,
+        endTimeMs: rawPomodoro.end_time_ms,
+        isRunning: Boolean(rawPomodoro.is_running),
+        taskId: rawPomodoro.task_id,
+        habitId: rawPomodoro.habit_id,
+        completedPomodoros: rawPomodoro.completed_pomodoros,
+        sessionMinutes: rawPomodoro.session_minutes,
+        durations,
+        controllerClientId: rawPomodoro.controller_client_id ?? null,
+        updatedAt: rawPomodoro.updated_at,
+      };
+    }
+
     return withRefreshedCookie(
       jsonResponse({
         full: isFull,
@@ -1322,6 +1485,7 @@ export async function handleSyncRoute(
         folders,
         habits,
         habitCheckIns,
+        pomodoro,
         sharedCounts,
         sharedFolderCounts,
         projectMembers,

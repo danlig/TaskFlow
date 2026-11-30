@@ -1408,7 +1408,7 @@ describe('TaskFlow Worker API', () => {
     const { env } = createTestEnv();
     const res = await worker.fetch(new Request('https://taskflow.test/sw.js'), env);
     expect(res.status).toBe(200);
-    expect(res.headers.get('Cache-Control')).toBe('no-cache, no-store, must-revalidate');
+    expect(res.headers.get('Cache-Control')).toBe('no-cache, must-revalidate');
     expect(res.headers.get('Service-Worker-Allowed')).toBe('/');
   });
 });

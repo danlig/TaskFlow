@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Hash, Search, Tag, X } from 'lucide-react';
 import type { Label, Project, Task, ViewSelection } from '../types/todo';
 import { formatDueDateLabel } from '../utils/dateUtils';
+import { getMatchedSearchTasks } from '../utils/searchUtils';
 import { TaskCheckbox } from './TaskCheckbox';
 
 interface SearchModalProps {
@@ -45,16 +46,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
 
   const q = query.trim().toLowerCase();
 
-  const matchedTasks = useMemo(() => {
-    if (!q) return tasks.filter((t) => !t.isCompleted).slice(0, 6);
-    return tasks
-      .filter(
-        (t) =>
-          t.title.toLowerCase().includes(q) ||
-          t.description.toLowerCase().includes(q)
-      )
-      .slice(0, 12);
-  }, [tasks, q]);
+  const matchedTasks = useMemo(() => getMatchedSearchTasks(tasks, query), [tasks, query]);
 
   const matchedProjects = useMemo(() => {
     if (!q) return projects.slice(0, 4);

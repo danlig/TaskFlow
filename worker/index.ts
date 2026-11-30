@@ -62,7 +62,7 @@ export default {
     if (url.pathname === '/sw.js') {
       const assetRes = await env.ASSETS.fetch(request);
       const headers = new Headers(assetRes.headers);
-      headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+      headers.set('Cache-Control', 'no-cache, must-revalidate');
       headers.set('Service-Worker-Allowed', '/');
       return new Response(assetRes.body, {
         status: assetRes.status,

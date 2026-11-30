@@ -35,6 +35,7 @@ const VALID_ENTITY_TYPES = new Set<SyncEntityType>([
   'folder',
   'habit',
   'habit_checkin',
+  'pomodoro',
 ]);
 
 const ENTITY_ID_REGEX = /^[a-zA-Z0-9._:-]{1,128}$/;

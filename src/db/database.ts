@@ -6,6 +6,7 @@ import {
   type HabitCheckIn,
   type KanbanStatus,
   type Label,
+  type PomodoroState,
   type Priority,
   type Project,
   type ProjectFolder,
@@ -30,6 +31,7 @@ export class TodoDatabase extends Dexie {
   folders!: Table<ProjectFolder, string>;
   habits!: Table<Habit, string>;
   habitCheckIns!: Table<HabitCheckIn, string>;
+  pomodoro!: Table<PomodoroState, string>;
   settings!: Table<AppSettings, string>;
   syncOutbox!: Table<SyncOutboxEntry, string>;
   syncMeta!: Table<SyncMetaState, string>;
@@ -101,6 +103,20 @@ export class TodoDatabase extends Dexie {
       folders: 'id, order',
       habits: 'id, order, archived, timeOfDay',
       habitCheckIns: 'id, habitId, date, [habitId+date]',
+      settings: 'id',
+      syncOutbox: 'key, entityType, updatedAt',
+      syncMeta: 'id',
+    });
+    this.version(4).stores({
+      projects: 'id, order, isFavorite, isInbox, folderId',
+      sections: 'id, projectId, order',
+      tasks: 'id, projectId, sectionId, parentId, dueDate, isCompleted, order, *labelIds',
+      labels: 'id, name, order, isFavorite',
+      filters: 'id, order, isFavorite',
+      folders: 'id, order',
+      habits: 'id, order, archived, timeOfDay',
+      habitCheckIns: 'id, habitId, date, [habitId+date]',
+      pomodoro: 'id',
       settings: 'id',
       syncOutbox: 'key, entityType, updatedAt',
       syncMeta: 'id',
@@ -902,6 +918,7 @@ export async function resetLocalDatabaseForLogout(): Promise<void> {
       db.folders,
       db.habits,
       db.habitCheckIns,
+      db.pomodoro,
       db.syncOutbox,
       db.syncMeta,
       db.settings,
@@ -916,6 +933,7 @@ export async function resetLocalDatabaseForLogout(): Promise<void> {
         db.folders.clear(),
         db.habits.clear(),
         db.habitCheckIns.clear(),
+        db.pomodoro.clear(),
         db.syncOutbox.clear(),
         db.syncMeta.clear(),
       ]);
@@ -942,6 +960,13 @@ export async function resetLocalDatabaseForLogout(): Promise<void> {
       });
     }
   );
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem('taskflow_pomodoro_session_v1');
+    }
+  } catch {
+    // Ignore storage errors
+  }
 }
 
 /* ==================== BULK TASK OPERATIONS ==================== */
@@ -1397,4 +1422,12 @@ export async function logHabitPomodoroSession(
   });
 
   return { habit, checkIn, justCompleted: !wasCompleted && checkIn.completed };
+}
+
+export async function savePomodoroState(state: PomodoroState): Promise<void> {
+  await db.transaction('rw', db.pomodoro, db.syncOutbox, async () => {
+    await db.pomodoro.put(state);
+    await recordOutbox('pomodoro', state.id, 'upsert', state.updatedAt);
+  });
+  notifyLocalMutation();
 }

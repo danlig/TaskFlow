@@ -38,7 +38,8 @@ export type SyncEntityType =
   | 'filter'
   | 'folder'
   | 'habit'
-  | 'habit_checkin';
+  | 'habit_checkin'
+  | 'pomodoro';
 export type ShareRole = 'editor' | 'viewer';
 
 export interface SyncPushItem {
